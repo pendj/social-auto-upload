@@ -98,6 +98,18 @@ Parameter conventions remain aligned with the current domestic mainline:
 - `--schedule` uses `%Y-%m-%d %H:%M`
 - `--schedule` is interpreted in the local timezone of the machine running `sau`
 
+Required vs optional flags for overseas Phase 1:
+
+- `--account`: required
+- `--file`: required for `upload-video`
+- `--images`: required for `upload-note`
+- `--title`: required
+- `--desc`: optional, defaults to empty string
+- `--note`: optional, defaults to empty string
+- `--tags`: optional, defaults to an empty list
+- `--schedule`: optional
+- `--thumbnail`: optional where the platform adapter supports it
+
 Platform-specific mapping is allowed internally:
 
 - `instagram upload-video` maps to the platform's supported video publishing flow
@@ -366,6 +378,12 @@ The initial scheduler should be intentionally small:
 - retry count
 - due-job runner
 
+The SQLite persistence location for Phase 1 is:
+
+- `<BASE_DIR>/publish_scheduler.sqlite3`
+
+This keeps scheduler state under the same runtime home pattern used by account files such as `<BASE_DIR>/cookies/<platform>_<account>.json`.
+
 The scheduler execution entrypoint for Phase 1 is:
 
 ```bash
@@ -373,6 +391,12 @@ sau scheduler run-due
 ```
 
 This command is a one-shot, cron-friendly runner. It loads due jobs from the local SQLite store, attempts publication, updates job state, and exits. Phase 1 does not require a long-running scheduler daemon or worker loop.
+
+Concurrency assumption:
+
+- Phase 1 treats `sau scheduler run-due` as a single-process runner
+- cron or external orchestration should avoid overlapping invocations
+- the implementation should still perform an atomic status transition from `pending` to `running` before publish so accidental overlap does not double-publish the same job in the common case
 
 The scheduler is not meant to become a generic distributed background-job system in Phase 1.
 
