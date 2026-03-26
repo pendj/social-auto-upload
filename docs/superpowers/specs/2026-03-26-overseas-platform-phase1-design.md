@@ -31,7 +31,7 @@ The system should not attempt to make all three platforms internally identical. 
 - Keep the repository root as the default runtime working directory.
 - Preserve the current mainline style: `login`, `check`, upload commands, runtime account files, and a unified metadata model.
 - Support the user-selected Phase 1 scope:
-  - `TikTok`: login, check, video upload
+  - `TikTok`: login, check, video upload, scheduled video publish
   - `Instagram`: login, check, video upload, image post upload, scheduled publish
   - `Facebook Page`: login, check, video upload, image post upload, scheduled publish
 - Reuse the existing TikTok browser uploader where practical instead of rewriting it from scratch.
@@ -96,6 +96,7 @@ Parameter conventions remain aligned with the current domestic mainline:
 - video uploads use `title + desc + tags`
 - image posts use `title + note + tags`
 - `--schedule` uses `%Y-%m-%d %H:%M`
+- `--schedule` is interpreted in the local timezone of the machine running `sau`
 
 Platform-specific mapping is allowed internally:
 
@@ -105,6 +106,8 @@ Platform-specific mapping is allowed internally:
 - `facebook upload-note` maps to image-based Page publishing
 
 TikTok image-post support is not part of the required Phase 1 contract.
+
+TikTok video scheduled publish is part of the required Phase 1 contract. The repository already contains TikTok browser scheduling logic in the existing uploader, so the implementation plan should expose that behavior through the mainline CLI rather than treating it as optional.
 
 ## Architecture
 
@@ -220,6 +223,56 @@ The `check` command must validate more than token presence. It must verify:
 - required target resource identifiers are present
 - platform-specific publish prerequisites are satisfied
 
+### Meta Login Mechanics
+
+The CLI login flow for Meta-backed platforms uses a temporary local callback server bound to `127.0.0.1` on a configurable local port.
+
+Primary flow:
+
+1. `sau instagram login --account <name>` or `sau facebook login --account <name>` starts the local callback server
+2. CLI prints the authorization URL and attempts to open the system browser
+3. user completes the Meta login and consent flow in the browser
+4. Meta redirects to the local callback server
+5. CLI exchanges the callback payload for runtime token state and writes the platform account file
+
+Fallback behavior:
+
+- if the browser cannot be opened automatically, the CLI still prints the authorization URL for manual browser launch
+- if local callback completion fails, Phase 1 login fails with a clear `auth_error`
+
+Phase 1 deliberately does not include device flow or copy-paste authorization-code handling.
+
+### Meta Permissions and Target Discovery
+
+The shared Meta foundation should request the minimum planned permission bundle for the platform being connected.
+
+Instagram login permission bundle:
+
+- `instagram_business_basic`
+- `instagram_business_content_publish`
+
+Facebook login permission bundle:
+
+- `pages_show_list`
+- `pages_manage_posts`
+- `pages_read_engagement`
+
+Target discovery rules:
+
+- `instagram login` uses the Instagram Login-based professional account flow and does not depend on Facebook Page linkage
+- after Instagram login succeeds, the system resolves the authenticated professional account identifier and stores it as the publishing target
+- if the authenticated account is not a Business or Creator account, login fails with `auth_error`
+- `facebook login` queries `/me/accounts?fields=name,access_token,tasks`
+- only Pages whose task list includes content-management capability are valid publishing targets
+- the accepted Page task values for Phase 1 are:
+  - `PROFILE_PLUS_CREATE_CONTENT`
+  - `PROFILE_PLUS_FULL_CONTROL`
+  - `PROFILE_PLUS_MANAGE`
+- if exactly one eligible Page is returned, it becomes the persisted target
+- if multiple eligible Pages are returned, login fails with a clear message listing candidate Page IDs and names; the follow-up implementation should support explicit selection via `--page-id`
+
+The `check` command for Meta-backed platforms must verify both token usability and the persisted publishing target identifier created by this target-discovery step.
+
 ## Scheduling Strategy
 
 The CLI keeps one user-facing flag: `--schedule`.
@@ -233,16 +286,24 @@ Phase 1 design assumption:
 
 - `Instagram`: default to `managed`
 - `Facebook`: prefer `native` where the adapter has a clear supported path, otherwise use `managed`
-- `TikTok`: use the existing or minimally extended browser flow available through the adapter
+- `TikTok`: use the existing browser scheduling flow for video uploads
 
 This keeps the CLI contract stable without forcing every platform to expose the same scheduling mechanism.
 
 The initial scheduler should be intentionally small:
 
-- local persistence in JSON or SQLite
+- local persistence in SQLite via Python stdlib `sqlite3`
 - statuses: `pending`, `running`, `success`, `failed`
 - retry count
 - due-job runner
+
+The scheduler execution entrypoint for Phase 1 is:
+
+```bash
+sau scheduler run-due
+```
+
+This command is a one-shot, cron-friendly runner. It loads due jobs from the local SQLite store, attempts publication, updates job state, and exits. Phase 1 does not require a long-running scheduler daemon or worker loop.
 
 The scheduler is not meant to become a generic distributed background-job system in Phase 1.
 
@@ -267,13 +328,20 @@ Managed schedule flow:
    - content type
    - input file paths
    - normalized metadata
-   - scheduled timestamp
+   - scheduled timestamp in local machine time
+   - resolved execution timezone name
 4. A due-job runner loads the job at execution time
 5. The runner reloads the account file and input paths
 6. The platform adapter performs the real publish call
 7. The job status is updated
 
 This flow keeps scheduled publishing recoverable and inspectable without requiring an external service in Phase 1.
+
+Timezone rule:
+
+- the CLI interprets `--schedule` in the local timezone of the machine that runs `sau`
+- the scheduler persists both the original local timestamp and a normalized execution timestamp
+- CLI output for scheduled jobs should echo the resolved local timezone so operators can verify the intended publish time
 
 ## Error Handling
 
@@ -369,6 +437,7 @@ Phase 1 is complete when all of the following are true:
 - `sau tiktok login`
 - `sau tiktok check`
 - `sau tiktok upload-video`
+- `sau tiktok upload-video --schedule`
 - `sau instagram login`
 - `sau instagram check`
 - `sau instagram upload-video`
@@ -395,6 +464,7 @@ Known design constraints:
 - Instagram should be designed for Business/Creator publishing only.
 - Facebook should be designed for Page publishing only.
 - Some Facebook content-type scheduling details may require adapter-level fallback to managed scheduling instead of native scheduling.
+- Meta login in Phase 1 is browser-based authorization plus a temporary local callback server, not a device-flow or manual code-paste design.
 
 These are not unresolved TODOs. They are explicit constraints shaping the implementation plan.
 
