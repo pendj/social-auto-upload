@@ -85,7 +85,7 @@ sau instagram check --account <account_name>
 sau instagram upload-video --account <account_name> --file <video> --title "<title>" --desc "<desc>" --tags a,b --schedule "2026-03-30 20:00"
 sau instagram upload-note --account <account_name> --images a.jpg b.jpg --title "<title>" --note "<note>" --tags a,b --schedule "2026-03-30 20:00"
 
-sau facebook login --account <account_name>
+sau facebook login --account <account_name> [--page-id <page_id>]
 sau facebook check --account <account_name>
 sau facebook upload-video --account <account_name> --file <video> --title "<title>" --desc "<desc>" --tags a,b --schedule "2026-03-30 20:00"
 sau facebook upload-note --account <account_name> --images a.jpg b.jpg --title "<title>" --note "<note>" --tags a,b --schedule "2026-03-30 20:00"
@@ -101,9 +101,15 @@ Parameter conventions remain aligned with the current domestic mainline:
 Platform-specific mapping is allowed internally:
 
 - `instagram upload-video` maps to the platform's supported video publishing flow
-- `instagram upload-note` maps to single-image or multi-image posting
+- `instagram upload-note` maps to a single-image post when one image is provided and a carousel when two to ten images are provided
 - `facebook upload-video` maps to Page video/Reels behavior selected by the adapter
-- `facebook upload-note` maps to image-based Page publishing
+- `facebook upload-note` maps to a Page photo post when one image is provided and a multi-photo post when two to ten images are provided
+
+Caption mapping for Meta image-post commands:
+
+- `title` becomes the first line
+- `note` becomes the body after a blank line
+- `tags` are appended as hashtag-style tokens in the final body text
 
 TikTok image-post support is not part of the required Phase 1 contract.
 
@@ -197,6 +203,69 @@ Facebook account state should include the resolved publishing target for the app
 
 This account model is deliberately compatible with the current CLI behavior: `login` prepares runtime state, `check` validates runtime state, and publish commands fail early when the runtime state is incomplete or expired.
 
+Example Instagram account state:
+
+```json
+{
+  "platform": "instagram",
+  "account_name": "brand_a",
+  "login_mode": "meta_api",
+  "access_token": "<token>",
+  "expires_at": "2026-04-26T12:00:00+08:00",
+  "granted_scopes": [
+    "instagram_business_basic",
+    "instagram_business_content_publish"
+  ],
+  "instagram_user_id": "1784...",
+  "instagram_username": "brand_handle",
+  "publish_mode": "managed"
+}
+```
+
+Example Facebook account state:
+
+```json
+{
+  "platform": "facebook",
+  "account_name": "brand_a",
+  "login_mode": "meta_api",
+  "user_access_token": "<token>",
+  "page_access_token": "<page_token>",
+  "expires_at": "2026-04-26T12:00:00+08:00",
+  "granted_scopes": [
+    "pages_show_list",
+    "pages_manage_posts",
+    "pages_read_engagement"
+  ],
+  "page_id": "1234...",
+  "page_name": "Brand Page",
+  "publish_mode": "native_or_managed"
+}
+```
+
+## Configuration
+
+Phase 1 should use a fixed local callback URI and a small, explicit Meta configuration surface.
+
+Required Meta configuration:
+
+- `META_APP_ID`
+- `META_APP_SECRET`
+
+Fixed callback settings for Phase 1:
+
+- host: `127.0.0.1`
+- port: `18080`
+- path: `/meta/callback`
+- redirect URI: `http://127.0.0.1:18080/meta/callback`
+
+Configuration source:
+
+- store the values in `conf.py`
+- allow environment-variable override for local development or deployment wrappers
+
+Phase 1 should use one canonical redirect URI instead of a configurable callback matrix. The implementation plan should assume that this exact redirect URI is registered in the Meta app configuration.
+
 ## Authentication Design
 
 TikTok authentication remains browser-based in Phase 1.
@@ -225,7 +294,7 @@ The `check` command must validate more than token presence. It must verify:
 
 ### Meta Login Mechanics
 
-The CLI login flow for Meta-backed platforms uses a temporary local callback server bound to `127.0.0.1` on a configurable local port.
+The CLI login flow for Meta-backed platforms uses a temporary local callback server bound to the fixed Phase 1 callback URI `http://127.0.0.1:18080/meta/callback`.
 
 Primary flow:
 
@@ -263,15 +332,15 @@ Target discovery rules:
 - after Instagram login succeeds, the system resolves the authenticated professional account identifier and stores it as the publishing target
 - if the authenticated account is not a Business or Creator account, login fails with `auth_error`
 - `facebook login` queries `/me/accounts?fields=name,access_token,tasks`
-- only Pages whose task list includes content-management capability are valid publishing targets
-- the accepted Page task values for Phase 1 are:
-  - `PROFILE_PLUS_CREATE_CONTENT`
-  - `PROFILE_PLUS_FULL_CONTROL`
-  - `PROFILE_PLUS_MANAGE`
-- if exactly one eligible Page is returned, it becomes the persisted target
-- if multiple eligible Pages are returned, login fails with a clear message listing candidate Page IDs and names; the follow-up implementation should support explicit selection via `--page-id`
+- any returned row with a non-empty `access_token` is considered a candidate publishing target
+- the `tasks` field is advisory validation data, not a hard gate by itself
+- if exactly one candidate Page is returned, it becomes the persisted target
+- if multiple candidate Pages are returned and `--page-id` is provided, the matching Page is persisted
+- if multiple candidate Pages are returned and `--page-id` is omitted, login fails with a clear message listing candidate Page IDs and names and instructing the operator to rerun with `--page-id`
 
 The `check` command for Meta-backed platforms must verify both token usability and the persisted publishing target identifier created by this target-discovery step.
+
+This design choice is grounded in Meta's current Instagram Login guidance, which explicitly notes that the Instagram API with Instagram Login does not require a Facebook Page to be linked to the Instagram professional account.
 
 ## Scheduling Strategy
 
