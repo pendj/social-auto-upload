@@ -39,6 +39,32 @@ class OverseasCliParserTests(unittest.TestCase):
         self.assertEqual(args.tags, "")
         self.assertEqual(args.account, "brand")
 
+    def test_instagram_upload_video_rejects_thumbnail_flag(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            video_file = Path(tmp_dir) / "video.mp4"
+            thumbnail_file = Path(tmp_dir) / "thumb.png"
+            video_file.write_bytes(b"video")
+            thumbnail_file.write_bytes(b"thumb")
+
+            parser = sau_cli.build_parser()
+            with self.assertRaises(SystemExit) as ctx:
+                parser.parse_args(
+                    [
+                        "instagram",
+                        "upload-video",
+                        "--account",
+                        "brand",
+                        "--file",
+                        str(video_file),
+                        "--title",
+                        "Launch",
+                        "--thumbnail",
+                        str(thumbnail_file),
+                    ]
+                )
+
+        self.assertEqual(ctx.exception.code, 2)
+
     def test_facebook_login_accepts_page_id(self):
         parser = sau_cli.build_parser()
         args = parser.parse_args(
@@ -93,7 +119,7 @@ class OverseasCliDispatchTests(unittest.TestCase):
             action="login",
             account_name="brand",
             retryable=True,
-            next_action="rerun sau instagram login --account brand",
+            next_action="feature not available in this skeleton phase",
             message="token exchange failed",
         )
 
@@ -108,3 +134,20 @@ class OverseasCliDispatchTests(unittest.TestCase):
         self.assertIn("auth_error", joined)
         self.assertIn("instagram", joined)
         self.assertIn("brand", joined)
+        self.assertIn("retryable", joined)
+        self.assertIn("Next:", joined)
+
+    def test_main_prints_generic_fallback_for_plain_exception(self):
+        with patch(
+            "sau_cli.login_douyin_account", new=AsyncMock(side_effect=Exception("boom"))
+        ):
+            with patch("sys.stderr.write") as mock_write:
+                code = sau_cli.main(["douyin", "login", "--account", "brand"])
+
+        self.assertEqual(code, 1)
+        joined = "".join(call.args[0] for call in mock_write.call_args_list)
+        self.assertIn(
+            "publish_error: platform=unknown action=unknown account=unknown "
+            "not_retryable - boom. Next: inspect traceback and fix the implementation",
+            joined,
+        )

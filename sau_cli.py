@@ -298,17 +298,6 @@ async def check_tiktok_account(account_name: str) -> bool:
 
 
 async def upload_tiktok_video(request: TiktokVideoUploadRequest) -> Path:
-    account_file = resolve_account_file("tiktok", request.account_name)
-    if not account_file.exists():
-        raise CliOperationError(
-            category="auth_error",
-            platform="tiktok",
-            action="upload-video",
-            account_name=request.account_name,
-            retryable=True,
-            next_action=f"run sau tiktok login --account {request.account_name}",
-            message=f"TikTok account credentials not found: {account_file}",
-        )
     raise _adapter_not_ready_error(
         platform="tiktok",
         action="upload-video",
@@ -332,17 +321,6 @@ async def check_instagram_account(account_name: str) -> bool:
 
 
 async def upload_instagram_video(request: InstagramVideoUploadRequest) -> Path:
-    account_file = resolve_account_file("instagram", request.account_name)
-    if not account_file.exists():
-        raise CliOperationError(
-            category="auth_error",
-            platform="instagram",
-            action="upload-video",
-            account_name=request.account_name,
-            retryable=True,
-            next_action=f"run sau instagram login --account {request.account_name}",
-            message=f"Instagram account credentials not found: {account_file}",
-        )
     raise _adapter_not_ready_error(
         platform="instagram",
         action="upload-video",
@@ -352,17 +330,6 @@ async def upload_instagram_video(request: InstagramVideoUploadRequest) -> Path:
 
 
 async def upload_instagram_note(request: InstagramNoteUploadRequest) -> Path:
-    account_file = resolve_account_file("instagram", request.account_name)
-    if not account_file.exists():
-        raise CliOperationError(
-            category="auth_error",
-            platform="instagram",
-            action="upload-note",
-            account_name=request.account_name,
-            retryable=True,
-            next_action=f"run sau instagram login --account {request.account_name}",
-            message=f"Instagram account credentials not found: {account_file}",
-        )
     raise _adapter_not_ready_error(
         platform="instagram",
         action="upload-note",
@@ -386,17 +353,6 @@ async def check_facebook_account(account_name: str) -> bool:
 
 
 async def upload_facebook_video(request: FacebookVideoUploadRequest) -> Path:
-    account_file = resolve_account_file("facebook", request.account_name)
-    if not account_file.exists():
-        raise CliOperationError(
-            category="auth_error",
-            platform="facebook",
-            action="upload-video",
-            account_name=request.account_name,
-            retryable=True,
-            next_action=f"run sau facebook login --account {request.account_name}",
-            message=f"Facebook account credentials not found: {account_file}",
-        )
     raise _adapter_not_ready_error(
         platform="facebook",
         action="upload-video",
@@ -406,17 +362,6 @@ async def upload_facebook_video(request: FacebookVideoUploadRequest) -> Path:
 
 
 async def upload_facebook_note(request: FacebookNoteUploadRequest) -> Path:
-    account_file = resolve_account_file("facebook", request.account_name)
-    if not account_file.exists():
-        raise CliOperationError(
-            category="auth_error",
-            platform="facebook",
-            action="upload-note",
-            account_name=request.account_name,
-            retryable=True,
-            next_action=f"run sau facebook login --account {request.account_name}",
-            message=f"Facebook account credentials not found: {account_file}",
-        )
     raise _adapter_not_ready_error(
         platform="facebook",
         action="upload-note",
@@ -828,7 +773,6 @@ def build_parser() -> argparse.ArgumentParser:
     instagram_upload_video_parser.add_argument("--desc", default="", help="Optional video description")
     instagram_upload_video_parser.add_argument("--tags", default="", help="Comma-separated tags, such as tag1,tag2")
     instagram_upload_video_parser.add_argument("--schedule", type=schedule_value, help=f"Schedule time in {schedule_help}")
-    instagram_upload_video_parser.add_argument("--thumbnail", type=existing_file_path, help="Optional thumbnail path")
     add_runtime_flags(instagram_upload_video_parser)
     instagram_upload_note_parser = instagram_actions.add_parser("upload-note", help="Upload one note to Instagram")
     instagram_upload_note_parser.add_argument(
