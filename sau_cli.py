@@ -8,7 +8,15 @@ from datetime import datetime
 from pathlib import Path
 from typing import Iterable, Sequence
 
-from conf import BASE_DIR
+from conf import (
+    BASE_DIR,
+    META_APP_ID,
+    META_APP_SECRET,
+    META_CALLBACK_HOST,
+    META_CALLBACK_PATH,
+    META_CALLBACK_PORT,
+    META_CALLBACK_URL,
+)
 from uploader.bilibili_uploader.runtime import run_biliup_command
 from uploader.douyin_uploader.main import (
     DOUYIN_PUBLISH_STRATEGY_IMMEDIATE,
@@ -25,6 +33,27 @@ from uploader.ks_uploader.main import (
     KSVideo,
     cookie_auth as kuaishou_cookie_auth,
     ks_setup,
+)
+from uploader.meta_api.auth import (
+    FACEBOOK_LOGIN_SCOPES,
+    INSTAGRAM_LOGIN_SCOPES,
+    announce_login_url_and_try_open,
+    build_login_url,
+    wait_for_auth_code,
+)
+from uploader.meta_api.client import (
+    exchange_code_for_token,
+    fetch_facebook_pages,
+    fetch_instagram_profile,
+)
+from uploader.meta_api.runtime import (
+    build_facebook_account_state,
+    build_instagram_account_state,
+    choose_facebook_page,
+    load_account_state,
+    save_account_state,
+    validate_facebook_account_state,
+    validate_instagram_account_state,
 )
 from uploader.xiaohongshu_uploader.main import (
     XIAOHONGSHU_PUBLISH_STRATEGY_IMMEDIATE,
@@ -306,18 +335,131 @@ async def upload_tiktok_video(request: TiktokVideoUploadRequest) -> Path:
     )
 
 
+def _resolve_meta_app_credentials(*, platform: str, action: str, account_name: str) -> tuple[str, str]:
+    app_id = META_APP_ID.strip()
+    app_secret = META_APP_SECRET.strip()
+    if not app_id or not app_secret:
+        raise CliOperationError(
+            category="auth_error",
+            platform=platform,
+            action=action,
+            account_name=account_name,
+            retryable=False,
+            next_action="set META_APP_ID and META_APP_SECRET in conf.py or environment",
+            message="Meta app credentials are missing",
+        )
+    return app_id, app_secret
+
+
+def _is_meta_capability_issue(exc: Exception) -> bool:
+    message = str(exc).lower()
+    markers = (
+        "account state missing",
+        "requires --page-id",
+        "no publishable pages",
+        "page_id",
+        "instagram_user_id",
+        "target",
+    )
+    if "meta token exchange response missing access_token" in message:
+        return False
+    return any(marker in message for marker in markers)
+
+
 async def login_instagram_account(account_name: str) -> dict:
-    raise _adapter_not_ready_error(
+    app_id, app_secret = _resolve_meta_app_credentials(
         platform="instagram",
         action="login",
         account_name=account_name,
-        message="Instagram login adapter is not available yet.",
     )
+    account_file = resolve_account_file("instagram", account_name)
+    login_url = build_login_url(
+        app_id=app_id,
+        redirect_uri=META_CALLBACK_URL,
+        scopes=INSTAGRAM_LOGIN_SCOPES,
+        state=f"instagram:{account_name}",
+    )
+    announce_login_url_and_try_open(login_url)
+
+    try:
+        code = wait_for_auth_code(
+            host=META_CALLBACK_HOST,
+            port=META_CALLBACK_PORT,
+            path=META_CALLBACK_PATH,
+        )
+        token_payload = exchange_code_for_token(
+            app_id=app_id,
+            app_secret=app_secret,
+            redirect_uri=META_CALLBACK_URL,
+            code=code,
+        )
+        access_token = str(token_payload.get("access_token") or "").strip()
+        if not access_token:
+            raise RuntimeError("meta token exchange response missing access_token")
+
+        profile = fetch_instagram_profile(access_token)
+        account_payload = build_instagram_account_state(
+            account_name=account_name,
+            access_token=access_token,
+            instagram_user_id=str(profile.get("user_id") or ""),
+            account_type=str(profile.get("account_type") or ""),
+            instagram_username=str(profile.get("username") or ""),
+            expires_in=token_payload.get("expires_in"),
+            granted_scopes=list(INSTAGRAM_LOGIN_SCOPES),
+        )
+        validate_instagram_account_state(account_payload)
+        save_account_state(account_file, account_payload)
+    except CliOperationError:
+        raise
+    except Exception as exc:
+        category = "capability_error" if _is_meta_capability_issue(exc) else "auth_error"
+        raise CliOperationError(
+            category=category,
+            platform="instagram",
+            action="login",
+            account_name=account_name,
+            retryable=category == "auth_error",
+            next_action=f"rerun sau instagram login --account {account_name}",
+            message=str(exc),
+        ) from exc
+
+    return {
+        "success": True,
+        "message": "Instagram login completed",
+        "account_file": str(account_file),
+    }
 
 
 async def check_instagram_account(account_name: str) -> bool:
     account_file = resolve_account_file("instagram", account_name)
-    return account_file.exists()
+    if not account_file.exists():
+        return False
+
+    try:
+        payload = load_account_state(account_file)
+        validate_instagram_account_state(payload)
+        profile = fetch_instagram_profile(str(payload.get("access_token")))
+        remote_user_id = str(profile.get("user_id") or "")
+        if not remote_user_id:
+            raise RuntimeError("instagram account state missing instagram_user_id target")
+        if remote_user_id != str(payload.get("instagram_user_id")):
+            raise RuntimeError(
+                "instagram account target mismatch between saved instagram_user_id and current token"
+            )
+    except CliOperationError:
+        raise
+    except Exception as exc:
+        category = "capability_error" if _is_meta_capability_issue(exc) else "auth_error"
+        raise CliOperationError(
+            category=category,
+            platform="instagram",
+            action="check",
+            account_name=account_name,
+            retryable=category == "auth_error",
+            next_action=f"rerun sau instagram login --account {account_name}",
+            message=str(exc),
+        ) from exc
+    return True
 
 
 async def upload_instagram_video(request: InstagramVideoUploadRequest) -> Path:
@@ -339,17 +481,95 @@ async def upload_instagram_note(request: InstagramNoteUploadRequest) -> Path:
 
 
 async def login_facebook_account(request: FacebookLoginRequest) -> dict:
-    raise _adapter_not_ready_error(
+    app_id, app_secret = _resolve_meta_app_credentials(
         platform="facebook",
         action="login",
         account_name=request.account_name,
-        message="Facebook login adapter is not available yet.",
     )
+    account_file = resolve_account_file("facebook", request.account_name)
+    login_url = build_login_url(
+        app_id=app_id,
+        redirect_uri=META_CALLBACK_URL,
+        scopes=FACEBOOK_LOGIN_SCOPES,
+        state=f"facebook:{request.account_name}",
+    )
+    announce_login_url_and_try_open(login_url)
+
+    try:
+        code = wait_for_auth_code(
+            host=META_CALLBACK_HOST,
+            port=META_CALLBACK_PORT,
+            path=META_CALLBACK_PATH,
+        )
+        token_payload = exchange_code_for_token(
+            app_id=app_id,
+            app_secret=app_secret,
+            redirect_uri=META_CALLBACK_URL,
+            code=code,
+        )
+        user_access_token = str(token_payload.get("access_token") or "").strip()
+        if not user_access_token:
+            raise RuntimeError("meta token exchange response missing access_token")
+
+        pages = fetch_facebook_pages(user_access_token)
+        selected_page = choose_facebook_page(pages, page_id=request.page_id)
+        payload = build_facebook_account_state(
+            account_name=request.account_name,
+            user_access_token=user_access_token,
+            page_id=str(selected_page.get("id") or ""),
+            page_access_token=str(selected_page.get("access_token") or ""),
+            page_name=str(selected_page.get("name") or ""),
+            expires_in=token_payload.get("expires_in"),
+            granted_scopes=list(FACEBOOK_LOGIN_SCOPES),
+        )
+        validate_facebook_account_state(payload)
+        save_account_state(account_file, payload)
+    except CliOperationError:
+        raise
+    except Exception as exc:
+        category = "capability_error" if _is_meta_capability_issue(exc) else "auth_error"
+        raise CliOperationError(
+            category=category,
+            platform="facebook",
+            action="login",
+            account_name=request.account_name,
+            retryable=category == "auth_error",
+            next_action=f"rerun sau facebook login --account {request.account_name}",
+            message=str(exc),
+        ) from exc
+    return {
+        "success": True,
+        "message": "Facebook login completed",
+        "account_file": str(account_file),
+    }
 
 
 async def check_facebook_account(account_name: str) -> bool:
     account_file = resolve_account_file("facebook", account_name)
-    return account_file.exists()
+    if not account_file.exists():
+        return False
+
+    try:
+        payload = load_account_state(account_file)
+        validate_facebook_account_state(payload)
+        pages = fetch_facebook_pages(str(payload.get("user_access_token")))
+        selected_page = choose_facebook_page(pages, page_id=str(payload.get("page_id")))
+        if not str(selected_page.get("access_token") or "").strip():
+            raise RuntimeError("facebook account state missing page_access_token target")
+    except CliOperationError:
+        raise
+    except Exception as exc:
+        category = "capability_error" if _is_meta_capability_issue(exc) else "auth_error"
+        raise CliOperationError(
+            category=category,
+            platform="facebook",
+            action="check",
+            account_name=account_name,
+            retryable=category == "auth_error",
+            next_action=f"rerun sau facebook login --account {account_name}",
+            message=str(exc),
+        ) from exc
+    return True
 
 
 async def upload_facebook_video(request: FacebookVideoUploadRequest) -> Path:
