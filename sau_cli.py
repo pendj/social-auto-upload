@@ -154,9 +154,6 @@ class InstagramVideoUploadRequest:
     description: str
     tags: list[str]
     publish_date: datetime | int
-    thumbnail_file: Path | None = None
-    debug: bool = True
-    headless: bool = True
 
 
 @dataclass(slots=True)
@@ -167,14 +164,12 @@ class InstagramNoteUploadRequest:
     note: str
     tags: list[str]
     publish_date: datetime | int
-    debug: bool = True
-    headless: bool = True
 
 
 @dataclass(slots=True)
 class FacebookLoginRequest:
     account_name: str
-    page_id: str = ""
+    page_id: str | None = None
 
 
 @dataclass(slots=True)
@@ -185,10 +180,7 @@ class FacebookVideoUploadRequest:
     description: str
     tags: list[str]
     publish_date: datetime | int
-    page_id: str = ""
     thumbnail_file: Path | None = None
-    debug: bool = True
-    headless: bool = True
 
 
 @dataclass(slots=True)
@@ -199,9 +191,6 @@ class FacebookNoteUploadRequest:
     note: str
     tags: list[str]
     publish_date: datetime | int
-    page_id: str = ""
-    debug: bool = True
-    headless: bool = True
 
 
 @dataclass(slots=True)
@@ -225,8 +214,8 @@ class CliOperationError(Exception):
         retryable_state = "retryable" if self.retryable else "not_retryable"
         return (
             f"{self.category}: platform={self.platform} action={self.action} "
-            f"account={self.account_name} retryable={retryable_state} "
-            f"next_action={self.next_action} message={self.message}"
+            f"account={self.account_name} {retryable_state} - {self.message}. "
+            f"Next: {self.next_action}"
         )
 
 
@@ -295,8 +284,12 @@ async def run_scheduled_jobs() -> int:
 
 async def login_tiktok_account(account_name: str, headless: bool = True) -> dict:
     _ = headless
-    account_file = resolve_account_file("tiktok", account_name)
-    return {"success": True, "message": "TikTok login placeholder completed", "account_file": str(account_file)}
+    raise _adapter_not_ready_error(
+        platform="tiktok",
+        action="login",
+        account_name=account_name,
+        message="TikTok login adapter is not available yet.",
+    )
 
 
 async def check_tiktok_account(account_name: str) -> bool:
@@ -325,8 +318,12 @@ async def upload_tiktok_video(request: TiktokVideoUploadRequest) -> Path:
 
 
 async def login_instagram_account(account_name: str) -> dict:
-    account_file = resolve_account_file("instagram", account_name)
-    return {"success": True, "message": "Instagram login placeholder completed", "account_file": str(account_file)}
+    raise _adapter_not_ready_error(
+        platform="instagram",
+        action="login",
+        account_name=account_name,
+        message="Instagram login adapter is not available yet.",
+    )
 
 
 async def check_instagram_account(account_name: str) -> bool:
@@ -375,13 +372,12 @@ async def upload_instagram_note(request: InstagramNoteUploadRequest) -> Path:
 
 
 async def login_facebook_account(request: FacebookLoginRequest) -> dict:
-    account_file = resolve_account_file("facebook", request.account_name)
-    return {
-        "success": True,
-        "message": "Facebook login placeholder completed",
-        "account_file": str(account_file),
-        "page_id": request.page_id,
-    }
+    raise _adapter_not_ready_error(
+        platform="facebook",
+        action="login",
+        account_name=request.account_name,
+        message="Facebook login adapter is not available yet.",
+    )
 
 
 async def check_facebook_account(account_name: str) -> bool:
@@ -851,7 +847,7 @@ def build_parser() -> argparse.ArgumentParser:
     facebook_actions = facebook_parser.add_subparsers(dest="action", required=True)
     facebook_login_parser = facebook_actions.add_parser("login", help="Facebook login")
     facebook_login_parser.add_argument("--account", required=True, help="Facebook user-defined account_name")
-    facebook_login_parser.add_argument("--page-id", default="", help="Optional Facebook page id")
+    facebook_login_parser.add_argument("--page-id", default=None, help="Optional Facebook page id")
     facebook_check_parser = facebook_actions.add_parser("check", help="Facebook check")
     facebook_check_parser.add_argument("--account", required=True, help="Facebook user-defined account_name")
     facebook_upload_video_parser = facebook_actions.add_parser("upload-video", help="Upload one video to Facebook")
@@ -862,7 +858,6 @@ def build_parser() -> argparse.ArgumentParser:
     facebook_upload_video_parser.add_argument("--tags", default="", help="Comma-separated tags, such as tag1,tag2")
     facebook_upload_video_parser.add_argument("--schedule", type=schedule_value, help=f"Schedule time in {schedule_help}")
     facebook_upload_video_parser.add_argument("--thumbnail", type=existing_file_path, help="Optional thumbnail path")
-    facebook_upload_video_parser.add_argument("--page-id", default="", help="Optional Facebook page id")
     add_runtime_flags(facebook_upload_video_parser)
     facebook_upload_note_parser = facebook_actions.add_parser("upload-note", help="Upload one note to Facebook")
     facebook_upload_note_parser.add_argument("--account", required=True, help="Facebook user-defined account_name")
@@ -873,7 +868,6 @@ def build_parser() -> argparse.ArgumentParser:
     facebook_upload_note_parser.add_argument("--note", default="", help="Optional note content")
     facebook_upload_note_parser.add_argument("--tags", default="", help="Comma-separated tags, such as tag1,tag2")
     facebook_upload_note_parser.add_argument("--schedule", type=schedule_value, help=f"Schedule time in {schedule_help}")
-    facebook_upload_note_parser.add_argument("--page-id", default="", help="Optional Facebook page id")
     add_runtime_flags(facebook_upload_note_parser)
 
     scheduler_parser = platform_parsers.add_parser("scheduler", help="Scheduler operations")
@@ -1042,9 +1036,6 @@ async def dispatch(args: argparse.Namespace) -> int:
                 description=args.desc,
                 tags=parse_tags(args.tags),
                 publish_date=args.schedule or 0,
-                thumbnail_file=args.thumbnail,
-                debug=args.debug,
-                headless=args.headless,
             )
             try:
                 await upload_instagram_video(request)
@@ -1071,8 +1062,6 @@ async def dispatch(args: argparse.Namespace) -> int:
                 note=args.note,
                 tags=parse_tags(args.tags),
                 publish_date=args.schedule or 0,
-                debug=args.debug,
-                headless=args.headless,
             )
             try:
                 await upload_instagram_note(request)
@@ -1158,10 +1147,7 @@ async def dispatch(args: argparse.Namespace) -> int:
                 description=args.desc,
                 tags=parse_tags(args.tags),
                 publish_date=args.schedule or 0,
-                page_id=args.page_id,
                 thumbnail_file=args.thumbnail,
-                debug=args.debug,
-                headless=args.headless,
             )
             try:
                 await upload_facebook_video(request)
@@ -1188,9 +1174,6 @@ async def dispatch(args: argparse.Namespace) -> int:
                 note=args.note,
                 tags=parse_tags(args.tags),
                 publish_date=args.schedule or 0,
-                page_id=args.page_id,
-                debug=args.debug,
-                headless=args.headless,
             )
             try:
                 await upload_facebook_note(request)
@@ -1414,16 +1397,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(str(exc), file=sys.stderr)
         return 1
     except Exception as exc:
-        fallback = CliOperationError(
-            category="publish_error",
-            platform="unknown",
-            action="unknown",
-            account_name="unknown",
-            retryable=False,
-            next_action="check logs and retry",
-            message=str(exc),
+        print(
+            "publish_error: platform=unknown action=unknown account=unknown "
+            f"not_retryable - {exc}. Next: inspect traceback and fix the implementation",
+            file=sys.stderr,
         )
-        print(str(fallback), file=sys.stderr)
         return 1
 
 
