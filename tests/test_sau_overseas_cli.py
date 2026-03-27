@@ -1,5 +1,4 @@
 import asyncio
-import sys
 import tempfile
 import unittest
 from argparse import Namespace
@@ -15,6 +14,7 @@ class OverseasCliParserTests(unittest.TestCase):
         args = parser.parse_args(["tiktok", "login", "--account", "brand"])
         self.assertEqual(args.platform, "tiktok")
         self.assertEqual(args.action, "login")
+        self.assertEqual(args.account, "brand")
 
     def test_instagram_upload_note_defaults(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -37,6 +37,7 @@ class OverseasCliParserTests(unittest.TestCase):
 
         self.assertEqual(args.note, "")
         self.assertEqual(args.tags, "")
+        self.assertEqual(args.account, "brand")
 
     def test_facebook_login_accepts_page_id(self):
         parser = sau_cli.build_parser()
@@ -44,6 +45,7 @@ class OverseasCliParserTests(unittest.TestCase):
             ["facebook", "login", "--account", "brand", "--page-id", "123456"]
         )
         self.assertEqual(args.page_id, "123456")
+        self.assertEqual(args.account, "brand")
 
     def test_scheduler_run_due_parser(self):
         parser = sau_cli.build_parser()
