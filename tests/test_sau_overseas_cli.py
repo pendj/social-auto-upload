@@ -65,6 +65,29 @@ class OverseasCliParserTests(unittest.TestCase):
 
         self.assertEqual(ctx.exception.code, 2)
 
+    def test_instagram_upload_video_rejects_runtime_flag(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            video_file = Path(tmp_dir) / "video.mp4"
+            video_file.write_bytes(b"video")
+
+            parser = sau_cli.build_parser()
+            with self.assertRaises(SystemExit) as ctx:
+                parser.parse_args(
+                    [
+                        "instagram",
+                        "upload-video",
+                        "--account",
+                        "brand",
+                        "--file",
+                        str(video_file),
+                        "--title",
+                        "Launch",
+                        "--headed",
+                    ]
+                )
+
+        self.assertEqual(ctx.exception.code, 2)
+
     def test_facebook_login_accepts_page_id(self):
         parser = sau_cli.build_parser()
         args = parser.parse_args(
@@ -78,6 +101,29 @@ class OverseasCliParserTests(unittest.TestCase):
         args = parser.parse_args(["scheduler", "run-due"])
         self.assertEqual(args.platform, "scheduler")
         self.assertEqual(args.action, "run-due")
+
+    def test_facebook_upload_note_rejects_runtime_flag(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            image_file = Path(tmp_dir) / "image.png"
+            image_file.write_bytes(b"image")
+
+            parser = sau_cli.build_parser()
+            with self.assertRaises(SystemExit) as ctx:
+                parser.parse_args(
+                    [
+                        "facebook",
+                        "upload-note",
+                        "--account",
+                        "brand",
+                        "--images",
+                        str(image_file),
+                        "--title",
+                        "Launch",
+                        "--headless",
+                    ]
+                )
+
+        self.assertEqual(ctx.exception.code, 2)
 
 
 class OverseasCliDispatchTests(unittest.TestCase):

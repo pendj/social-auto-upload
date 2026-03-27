@@ -773,7 +773,6 @@ def build_parser() -> argparse.ArgumentParser:
     instagram_upload_video_parser.add_argument("--desc", default="", help="Optional video description")
     instagram_upload_video_parser.add_argument("--tags", default="", help="Comma-separated tags, such as tag1,tag2")
     instagram_upload_video_parser.add_argument("--schedule", type=schedule_value, help=f"Schedule time in {schedule_help}")
-    add_runtime_flags(instagram_upload_video_parser)
     instagram_upload_note_parser = instagram_actions.add_parser("upload-note", help="Upload one note to Instagram")
     instagram_upload_note_parser.add_argument(
         "--account", required=True, help="Instagram user-defined account_name"
@@ -785,7 +784,6 @@ def build_parser() -> argparse.ArgumentParser:
     instagram_upload_note_parser.add_argument("--note", default="", help="Optional note content")
     instagram_upload_note_parser.add_argument("--tags", default="", help="Comma-separated tags, such as tag1,tag2")
     instagram_upload_note_parser.add_argument("--schedule", type=schedule_value, help=f"Schedule time in {schedule_help}")
-    add_runtime_flags(instagram_upload_note_parser)
 
     facebook_parser = platform_parsers.add_parser("facebook", help="Facebook operations")
     facebook_actions = facebook_parser.add_subparsers(dest="action", required=True)
@@ -802,7 +800,6 @@ def build_parser() -> argparse.ArgumentParser:
     facebook_upload_video_parser.add_argument("--tags", default="", help="Comma-separated tags, such as tag1,tag2")
     facebook_upload_video_parser.add_argument("--schedule", type=schedule_value, help=f"Schedule time in {schedule_help}")
     facebook_upload_video_parser.add_argument("--thumbnail", type=existing_file_path, help="Optional thumbnail path")
-    add_runtime_flags(facebook_upload_video_parser)
     facebook_upload_note_parser = facebook_actions.add_parser("upload-note", help="Upload one note to Facebook")
     facebook_upload_note_parser.add_argument("--account", required=True, help="Facebook user-defined account_name")
     facebook_upload_note_parser.add_argument(
@@ -812,7 +809,6 @@ def build_parser() -> argparse.ArgumentParser:
     facebook_upload_note_parser.add_argument("--note", default="", help="Optional note content")
     facebook_upload_note_parser.add_argument("--tags", default="", help="Comma-separated tags, such as tag1,tag2")
     facebook_upload_note_parser.add_argument("--schedule", type=schedule_value, help=f"Schedule time in {schedule_help}")
-    add_runtime_flags(facebook_upload_note_parser)
 
     scheduler_parser = platform_parsers.add_parser("scheduler", help="Scheduler operations")
     scheduler_actions = scheduler_parser.add_subparsers(dest="action", required=True)
