@@ -8,29 +8,6 @@ from unittest.mock import AsyncMock, patch
 
 import sau_cli
 
-try:
-    CliOperationError = sau_cli.CliOperationError
-except AttributeError:
-    class CliOperationError(Exception):
-        def __init__(self, category, platform, action, account_name, retryable, next_action, message):
-            self.category = category
-            self.platform = platform
-            self.action = action
-            self.account_name = account_name
-            self.retryable = retryable
-            self.next_action = next_action
-            self.message = message
-
-        def __str__(self):
-            retry_hint = "retryable" if self.retryable else "not_retryable"
-            return (
-                f"{self.category}: platform={self.platform} action={self.action} "
-                f"account={self.account_name} {retry_hint} - {self.message}. "
-                f"Next: {self.next_action}"
-            )
-
-    sau_cli.CliOperationError = CliOperationError
-
 
 class OverseasCliParserTests(unittest.TestCase):
     def test_tiktok_login_parser(self):
@@ -108,7 +85,7 @@ class OverseasCliDispatchTests(unittest.TestCase):
         mock_runner.assert_awaited_once()
 
     def test_main_prints_structured_auth_error(self):
-        auth_error = CliOperationError(
+        auth_error = sau_cli.CliOperationError(
             category="auth_error",
             platform="instagram",
             action="login",
