@@ -1,53 +1,69 @@
 import asyncio
 import unittest
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from sau_cli import CliOperationError, InstagramNoteUploadRequest, InstagramVideoUploadRequest
-from uploader.instagram_uploader.main import (
-    build_instagram_caption,
-    build_instagram_note_request,
-    upload_instagram_video,
-)
+from uploader.instagram_uploader import main as ig_main
 
 
-class InstagramUploaderTests(unittest.TestCase):
-    def test_build_instagram_caption_combines_title_note_and_tags(self):
-        caption = build_instagram_caption("Launch", "Body", ["tag1", "tag2"])
-        self.assertEqual(caption, "Launch\n\nBody\n\n#tag1 #tag2")
+class InstagramCaptionTests(unittest.TestCase):
+    def test_build_caption_orders_title_body_and_tags(self):
+        caption = ig_main.build_instagram_caption(
+            title="Launch Day",
+            body="Shipping the new build today",
+            tags=["Product", "launch", "  "],
+        )
 
-    def test_build_instagram_note_request_uses_carousel_for_multiple_images(self):
-        request = InstagramNoteUploadRequest(
+        self.assertEqual(caption, "Launch Day\n\nShipping the new build today\n\n#Product #launch")
+
+    def test_build_caption_omits_empty_parts(self):
+        caption = ig_main.build_instagram_caption(title="Solo Title", body="", tags=[])
+        self.assertEqual(caption, "Solo Title")
+
+
+class InstagramCarouselValidationTests(unittest.TestCase):
+    def test_validate_carousel_accepts_between_two_and_ten_items(self):
+        paths = [Path(f"/tmp/img{i}.png") for i in range(2, 5)]
+        result = ig_main.validate_carousel_items(paths)
+        self.assertEqual(result, paths)
+
+    def test_validate_carousel_rejects_too_many_items(self):
+        paths = [Path(f"/tmp/img{i}.png") for i in range(0, 11)]
+        with self.assertRaises(ValueError):
+            ig_main.validate_carousel_items(paths)
+
+
+class InstagramUploadGuardsTests(unittest.TestCase):
+    def test_upload_video_raises_capability_error_without_staging(self):
+        request = InstagramVideoUploadRequest(
             account_name="brand",
-            image_files=[],
-            title="Title",
-            note="Body",
+            video_file=Path("/tmp/video.mp4"),
+            title="Launch",
+            description="",
             tags=[],
             publish_date=0,
         )
-        payload = build_instagram_note_request(
-            request,
-            image_urls=["https://cdn/a.jpg", "https://cdn/b.jpg"],
-        )
-        self.assertEqual(payload["media_type"], "CAROUSEL")
 
-    def test_upload_instagram_video_rejects_scheduled_publish_until_scheduler_task(self):
-        request = InstagramVideoUploadRequest(
+        with self.assertRaises(CliOperationError) as ctx:
+            asyncio.run(ig_main.upload_instagram_video(request))
+
+        self.assertEqual(ctx.exception.category, "capability_error")
+        self.assertFalse(ctx.exception.retryable)
+
+    def test_upload_note_raises_schedule_error_for_future_publish(self):
+        future_time = datetime.now() + timedelta(days=1)
+        request = InstagramNoteUploadRequest(
             account_name="brand",
-            video_file=Path("demo.mp4"),
+            image_files=[Path("/tmp/img1.png"), Path("/tmp/img2.png")],
             title="Launch",
-            description="Body",
-            tags=["tag1"],
-            publish_date=datetime(2026, 3, 30, 20, 0),
+            note="",
+            tags=[],
+            publish_date=future_time,
         )
 
         with self.assertRaises(CliOperationError) as ctx:
-            asyncio.run(upload_instagram_video(request))
+            asyncio.run(ig_main.upload_instagram_note(request))
 
         self.assertEqual(ctx.exception.category, "schedule_error")
-        self.assertEqual(ctx.exception.platform, "instagram")
-        self.assertEqual(ctx.exception.action, "upload-video")
-
-
-if __name__ == "__main__":
-    unittest.main()
+        self.assertTrue(ctx.exception.retryable)

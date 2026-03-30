@@ -34,26 +34,14 @@ from uploader.ks_uploader.main import (
     cookie_auth as kuaishou_cookie_auth,
     ks_setup,
 )
-from uploader.meta_api.auth import (
-    FACEBOOK_LOGIN_SCOPES,
-    INSTAGRAM_LOGIN_SCOPES,
-    announce_login_url_and_try_open,
-    build_login_url,
-    wait_for_auth_code,
-)
-from uploader.meta_api.client import (
-    exchange_code_for_token,
-    fetch_facebook_pages,
-    fetch_instagram_profile,
-)
+from uploader.meta_api.auth import FACEBOOK_LOGIN_SCOPES, announce_login_url_and_try_open, build_login_url, wait_for_auth_code
+from uploader.meta_api.client import exchange_code_for_token, fetch_facebook_pages
 from uploader.meta_api.runtime import (
     build_facebook_account_state,
-    build_instagram_account_state,
     choose_facebook_page,
     load_account_state,
     save_account_state,
     validate_facebook_account_state,
-    validate_instagram_account_state,
 )
 from uploader.xiaohongshu_uploader.main import (
     XIAOHONGSHU_PUBLISH_STRATEGY_IMMEDIATE,

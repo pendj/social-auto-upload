@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import asyncio
+from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import Iterable
 
 from conf import (
-    BASE_DIR,
     META_APP_ID,
     META_APP_SECRET,
     META_CALLBACK_HOST,
@@ -26,46 +27,118 @@ from uploader.meta_api.runtime import (
     validate_instagram_account_state,
 )
 
-if TYPE_CHECKING:
-    from datetime import datetime
 
-    from sau_cli import InstagramNoteUploadRequest, InstagramVideoUploadRequest
+def _import_cli_error():
+    # Lazy import to avoid circular dependency with sau_cli dispatch wiring.
+    from sau_cli import CliOperationError
+
+    return CliOperationError
 
 
-def _build_cli_error(
-    *,
-    category: str,
-    action: str,
-    account_name: str,
-    retryable: bool,
-    next_action: str,
-    message: str,
-) -> Exception:
-    import sau_cli
+def _normalized_tags(tags: Iterable[str]) -> list[str]:
+    cleaned: list[str] = []
+    for tag in tags:
+        stripped = str(tag).strip().lstrip("#")
+        if stripped:
+            cleaned.append(stripped)
+    return cleaned
 
-    return sau_cli.CliOperationError(
-        category=category,
+
+def build_instagram_caption(title: str, body: str | None, tags: list[str] | None) -> str:
+    parts: list[str] = []
+    if title:
+        parts.append(title.strip())
+    if body:
+        body_clean = body.strip()
+        if body_clean:
+            parts.append(body_clean)
+    normalized_tags = _normalized_tags(tags or [])
+    if normalized_tags:
+        parts.append(" ".join(f"#{tag}" for tag in normalized_tags))
+    return "\n\n".join(parts)
+
+
+def validate_carousel_items(image_paths: list[Path]) -> list[Path]:
+    if len(image_paths) < 2 or len(image_paths) > 10:
+        raise ValueError("Instagram carousel requires between 2 and 10 images")
+    return image_paths
+
+
+def _raise_capability_error(*, action: str, account_name: str, message: str) -> None:
+    CliOperationError = _import_cli_error()
+    raise CliOperationError(
+        category="capability_error",
         platform="instagram",
         action=action,
         account_name=account_name,
-        retryable=retryable,
-        next_action=next_action,
+        retryable=False,
+        next_action="wait for media staging implementation",
         message=message,
     )
 
 
-def _resolve_account_file(account_name: str) -> Path:
-    account_file = Path(BASE_DIR) / "cookies" / f"instagram_{account_name}.json"
-    account_file.parent.mkdir(parents=True, exist_ok=True)
-    return account_file
+def _raise_schedule_error(*, action: str, account_name: str, message: str) -> None:
+    CliOperationError = _import_cli_error()
+    raise CliOperationError(
+        category="schedule_error",
+        platform="instagram",
+        action=action,
+        account_name=account_name,
+        retryable=True,
+        next_action="rerun after scheduler support lands",
+        message=message,
+    )
 
 
-def _resolve_meta_app_credentials(account_name: str, action: str) -> tuple[str, str]:
+async def upload_instagram_video(request) -> Path:
+    # Scheduling path not implemented yet.
+    if request.publish_date:
+        _raise_schedule_error(
+            action="upload-video",
+            account_name=request.account_name,
+            message="Instagram scheduling is not available yet.",
+        )
+
+    _raise_capability_error(
+        action="upload-video",
+        account_name=request.account_name,
+        message="Instagram video upload from local files is not implemented.",
+    )
+
+
+async def upload_instagram_note(request) -> Path:
+    if request.publish_date:
+        _raise_schedule_error(
+            action="upload-note",
+            account_name=request.account_name,
+            message="Instagram scheduling is not available yet.",
+        )
+
+    images = request.image_files
+    if len(images) == 0:
+        _raise_capability_error(
+            action="upload-note",
+            account_name=request.account_name,
+            message="At least one image is required for Instagram notes.",
+        )
+    if len(images) > 1:
+        validate_carousel_items(images)
+
+    _raise_capability_error(
+        action="upload-note",
+        account_name=request.account_name,
+        message="Instagram photo upload from local files is not implemented.",
+    )
+
+
+def _resolve_meta_app_credentials(*, platform: str, action: str, account_name: str) -> tuple[str, str]:
+    CliOperationError = _import_cli_error()
     app_id = META_APP_ID.strip()
     app_secret = META_APP_SECRET.strip()
     if not app_id or not app_secret:
-        raise _build_cli_error(
+        raise CliOperationError(
             category="auth_error",
+            platform=platform,
             action=action,
             account_name=account_name,
             retryable=False,
@@ -79,9 +152,10 @@ def _is_meta_capability_issue(exc: Exception) -> bool:
     message = str(exc).lower()
     markers = (
         "account state missing",
+        "requires --page-id",
+        "no publishable pages",
+        "page_id",
         "instagram_user_id",
-        "business or creator",
-        "target mismatch",
         "target",
     )
     if "meta token exchange response missing access_token" in message:
@@ -89,84 +163,16 @@ def _is_meta_capability_issue(exc: Exception) -> bool:
     return any(marker in message for marker in markers)
 
 
-def _load_and_validate_instagram_state(account_name: str, action: str) -> dict:
-    account_file = _resolve_account_file(account_name)
-    payload = load_account_state(account_file)
-    validate_instagram_account_state(payload)
-    profile = fetch_instagram_profile(str(payload.get("access_token")))
-    remote_user_id = str(profile.get("user_id") or "")
-    if not remote_user_id:
-        raise RuntimeError("instagram account state missing instagram_user_id target")
-    if remote_user_id != str(payload.get("instagram_user_id")):
-        raise RuntimeError(
-            "instagram account target mismatch between saved instagram_user_id and current token"
-        )
-    return payload
-
-
-def _ensure_supported_publish_date(account_name: str, action: str, publish_date: "datetime | int") -> None:
-    if publish_date == 0:
-        return
-    raise _build_cli_error(
-        category="schedule_error",
-        action=action,
-        account_name=account_name,
-        retryable=False,
-        next_action=f"rerun sau instagram {action} --account {account_name} without --schedule",
-        message="Instagram managed scheduling is not available until the scheduler task is implemented",
-    )
-
-
-def _ensure_media_exists(account_name: str, action: str, media_files: list[Path]) -> None:
-    for media_file in media_files:
-        if not media_file.exists():
-            raise _build_cli_error(
-                category="publish_error",
-                action=action,
-                account_name=account_name,
-                retryable=False,
-                next_action="check the media file path and rerun the command",
-                message=f"media file does not exist: {media_file}",
-            )
-
-
-def _raise_missing_staging_support(account_name: str, action: str) -> None:
-    raise _build_cli_error(
-        category="capability_error",
-        action=action,
-        account_name=account_name,
-        retryable=False,
-        next_action="add a public media staging step before using Instagram publish commands",
-        message=(
-            "Instagram publishing requires publicly accessible media URLs, "
-            "but this repository does not yet provide a staging/hosting path for local files"
-        ),
-    )
-
-
-def build_instagram_caption(title: str, note: str, tags: list[str]) -> str:
-    parts = [title.strip()]
-    if note.strip():
-        parts.append(note.strip())
-    if tags:
-        parts.append(" ".join(f"#{tag}" for tag in tags))
-    return "\n\n".join(part for part in parts if part)
-
-
-def build_instagram_note_request(request: "InstagramNoteUploadRequest", image_urls: list[str]) -> dict:
-    caption = build_instagram_caption(request.title, request.note, request.tags)
-    if len(image_urls) == 1:
-        return {"image_url": image_urls[0], "caption": caption}
-    return {
-        "media_type": "CAROUSEL",
-        "children": image_urls,
-        "caption": caption,
-    }
-
-
 async def login_instagram_account(account_name: str) -> dict:
-    app_id, app_secret = _resolve_meta_app_credentials(account_name, "login")
-    account_file = _resolve_account_file(account_name)
+    CliOperationError = _import_cli_error()
+    app_id, app_secret = _resolve_meta_app_credentials(
+        platform="instagram",
+        action="login",
+        account_name=account_name,
+    )
+    from sau_cli import resolve_account_file  # lazy to avoid circular
+
+    account_file = resolve_account_file("instagram", account_name)
     login_url = build_login_url(
         app_id=app_id,
         redirect_uri=META_CALLBACK_URL,
@@ -203,14 +209,13 @@ async def login_instagram_account(account_name: str) -> dict:
         )
         validate_instagram_account_state(account_payload)
         save_account_state(account_file, account_payload)
+    except CliOperationError:
+        raise
     except Exception as exc:
-        import sau_cli
-
-        if isinstance(exc, sau_cli.CliOperationError):
-            raise
         category = "capability_error" if _is_meta_capability_issue(exc) else "auth_error"
-        raise _build_cli_error(
+        raise CliOperationError(
             category=category,
+            platform="instagram",
             action="login",
             account_name=account_name,
             retryable=category == "auth_error",
@@ -226,20 +231,31 @@ async def login_instagram_account(account_name: str) -> dict:
 
 
 async def check_instagram_account(account_name: str) -> bool:
-    account_file = _resolve_account_file(account_name)
+    CliOperationError = _import_cli_error()
+    from sau_cli import resolve_account_file  # lazy import
+
+    account_file = resolve_account_file("instagram", account_name)
     if not account_file.exists():
         return False
 
     try:
-        _load_and_validate_instagram_state(account_name, "check")
+        payload = load_account_state(account_file)
+        validate_instagram_account_state(payload)
+        profile = fetch_instagram_profile(str(payload.get("access_token")))
+        remote_user_id = str(profile.get("user_id") or "")
+        if not remote_user_id:
+            raise RuntimeError("instagram account state missing instagram_user_id target")
+        if remote_user_id != str(payload.get("instagram_user_id")):
+            raise RuntimeError(
+                "instagram account target mismatch between saved instagram_user_id and current token"
+            )
+    except CliOperationError:
+        raise
     except Exception as exc:
-        import sau_cli
-
-        if isinstance(exc, sau_cli.CliOperationError):
-            raise
         category = "capability_error" if _is_meta_capability_issue(exc) else "auth_error"
-        raise _build_cli_error(
+        raise CliOperationError(
             category=category,
+            platform="instagram",
             action="check",
             account_name=account_name,
             retryable=category == "auth_error",
@@ -249,49 +265,20 @@ async def check_instagram_account(account_name: str) -> bool:
     return True
 
 
-async def upload_instagram_video(request: "InstagramVideoUploadRequest") -> Path:
-    _ensure_supported_publish_date(request.account_name, "upload-video", request.publish_date)
-
-    try:
-        _load_and_validate_instagram_state(request.account_name, "upload-video")
-    except Exception as exc:
-        import sau_cli
-
-        if isinstance(exc, sau_cli.CliOperationError):
-            raise
-        category = "capability_error" if _is_meta_capability_issue(exc) else "auth_error"
-        raise _build_cli_error(
-            category=category,
-            action="upload-video",
-            account_name=request.account_name,
-            retryable=category == "auth_error",
-            next_action=f"rerun sau instagram login --account {request.account_name}",
-            message=str(exc),
-        ) from exc
-
-    _ensure_media_exists(request.account_name, "upload-video", [request.video_file])
-    _raise_missing_staging_support(request.account_name, "upload-video")
+def build_instagram_note_request(request, image_urls: list[str]) -> dict:
+    if len(image_urls) > 1:
+        validate_carousel_items([Path(url) for url in image_urls])  # len check only
+        media_type = "CAROUSEL"
+    else:
+        media_type = "IMAGE"
+    caption = build_instagram_caption(request.title, request.note, request.tags)
+    return {
+        "media_type": media_type,
+        "caption": caption,
+        "image_urls": image_urls,
+    }
 
 
-async def upload_instagram_note(request: "InstagramNoteUploadRequest") -> Path:
-    _ensure_supported_publish_date(request.account_name, "upload-note", request.publish_date)
-
-    try:
-        _load_and_validate_instagram_state(request.account_name, "upload-note")
-    except Exception as exc:
-        import sau_cli
-
-        if isinstance(exc, sau_cli.CliOperationError):
-            raise
-        category = "capability_error" if _is_meta_capability_issue(exc) else "auth_error"
-        raise _build_cli_error(
-            category=category,
-            action="upload-note",
-            account_name=request.account_name,
-            retryable=category == "auth_error",
-            next_action=f"rerun sau instagram login --account {request.account_name}",
-            message=str(exc),
-        ) from exc
-
-    _ensure_media_exists(request.account_name, "upload-note", request.image_files)
-    _raise_missing_staging_support(request.account_name, "upload-note")
+# Convenience for external callers that expect to call through asyncio.run
+def run(coro):
+    return asyncio.run(coro)
