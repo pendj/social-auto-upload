@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import asyncio
-from datetime import datetime
 from pathlib import Path
 from typing import Iterable
 
@@ -84,50 +82,9 @@ def _raise_schedule_error(*, action: str, account_name: str, message: str) -> No
         platform="instagram",
         action=action,
         account_name=account_name,
-        retryable=True,
+        retryable=False,
         next_action="rerun after scheduler support lands",
         message=message,
-    )
-
-
-async def upload_instagram_video(request) -> Path:
-    # Scheduling path not implemented yet.
-    if request.publish_date:
-        _raise_schedule_error(
-            action="upload-video",
-            account_name=request.account_name,
-            message="Instagram scheduling is not available yet.",
-        )
-
-    _raise_capability_error(
-        action="upload-video",
-        account_name=request.account_name,
-        message="Instagram video upload from local files is not implemented.",
-    )
-
-
-async def upload_instagram_note(request) -> Path:
-    if request.publish_date:
-        _raise_schedule_error(
-            action="upload-note",
-            account_name=request.account_name,
-            message="Instagram scheduling is not available yet.",
-        )
-
-    images = request.image_files
-    if len(images) == 0:
-        _raise_capability_error(
-            action="upload-note",
-            account_name=request.account_name,
-            message="At least one image is required for Instagram notes.",
-        )
-    if len(images) > 1:
-        validate_carousel_items(images)
-
-    _raise_capability_error(
-        action="upload-note",
-        account_name=request.account_name,
-        message="Instagram photo upload from local files is not implemented.",
     )
 
 
@@ -265,20 +222,115 @@ async def check_instagram_account(account_name: str) -> bool:
     return True
 
 
+def _load_instagram_account_state(account_name: str) -> dict:
+    from sau_cli import resolve_account_file  # lazy import
+
+    account_file = resolve_account_file("instagram", account_name)
+    payload = load_account_state(account_file)
+    validate_instagram_account_state(payload)
+    profile = fetch_instagram_profile(str(payload.get("access_token")))
+    remote_user_id = str(profile.get("user_id") or "")
+    if not remote_user_id:
+        raise RuntimeError("instagram account state missing instagram_user_id target")
+    if remote_user_id != str(payload.get("instagram_user_id")):
+        raise RuntimeError(
+            "instagram account target mismatch between saved instagram_user_id and current token"
+        )
+    return payload
+
+
+def _normalize_upload_prereq_error(action: str, account_name: str, exc: Exception) -> None:
+    CliOperationError = _import_cli_error()
+    if isinstance(exc, CliOperationError):
+        raise exc
+
+    category = "capability_error" if _is_meta_capability_issue(exc) else "auth_error"
+    raise CliOperationError(
+        category=category,
+        platform="instagram",
+        action=action,
+        account_name=account_name,
+        retryable=category == "auth_error",
+        next_action=f"rerun sau instagram login --account {account_name}",
+        message=str(exc),
+    ) from exc
+
+
+def _ensure_media_exists(account_name: str, action: str, media_files: list[Path]) -> None:
+    CliOperationError = _import_cli_error()
+    for media_file in media_files:
+        if not media_file.exists():
+            raise CliOperationError(
+                category="publish_error",
+                platform="instagram",
+                action=action,
+                account_name=account_name,
+                retryable=False,
+                next_action="check the media file path and rerun the command",
+                message=f"media file does not exist: {media_file}",
+            )
+
+
 def build_instagram_note_request(request, image_urls: list[str]) -> dict:
+    if not image_urls:
+        raise ValueError("Instagram note request requires at least one image URL")
+
+    caption = build_instagram_caption(request.title, request.note, request.tags)
     if len(image_urls) > 1:
         validate_carousel_items([Path(url) for url in image_urls])  # len check only
-        media_type = "CAROUSEL"
-    else:
-        media_type = "IMAGE"
-    caption = build_instagram_caption(request.title, request.note, request.tags)
-    return {
-        "media_type": media_type,
-        "caption": caption,
-        "image_urls": image_urls,
-    }
+        return {
+            "media_type": "CAROUSEL",
+            "children": image_urls,
+            "caption": caption,
+        }
+    return {"image_url": image_urls[0], "caption": caption}
 
 
-# Convenience for external callers that expect to call through asyncio.run
-def run(coro):
-    return asyncio.run(coro)
+async def upload_instagram_video(request) -> Path:
+    if request.publish_date:
+        _raise_schedule_error(
+            action="upload-video",
+            account_name=request.account_name,
+            message="Instagram scheduling is not available yet.",
+        )
+
+    try:
+        _load_instagram_account_state(request.account_name)
+    except Exception as exc:
+        _normalize_upload_prereq_error("upload-video", request.account_name, exc)
+
+    _ensure_media_exists(request.account_name, "upload-video", [request.video_file])
+    _raise_capability_error(
+        action="upload-video",
+        account_name=request.account_name,
+        message="Instagram video upload from local files is not implemented.",
+    )
+
+
+async def upload_instagram_note(request) -> Path:
+    if request.publish_date:
+        _raise_schedule_error(
+            action="upload-note",
+            account_name=request.account_name,
+            message="Instagram scheduling is not available yet.",
+        )
+
+    try:
+        _load_instagram_account_state(request.account_name)
+    except Exception as exc:
+        _normalize_upload_prereq_error("upload-note", request.account_name, exc)
+
+    if len(request.image_files) == 0:
+        _raise_capability_error(
+            action="upload-note",
+            account_name=request.account_name,
+            message="At least one image is required for Instagram notes.",
+        )
+    if len(request.image_files) > 1:
+        validate_carousel_items(request.image_files)
+    _ensure_media_exists(request.account_name, "upload-note", request.image_files)
+    _raise_capability_error(
+        action="upload-note",
+        account_name=request.account_name,
+        message="Instagram photo upload from local files is not implemented.",
+    )
