@@ -367,117 +367,28 @@ def _is_meta_capability_issue(exc: Exception) -> bool:
 
 
 async def login_instagram_account(account_name: str) -> dict:
-    app_id, app_secret = _resolve_meta_app_credentials(
-        platform="instagram",
-        action="login",
-        account_name=account_name,
-    )
-    account_file = resolve_account_file("instagram", account_name)
-    login_url = build_login_url(
-        app_id=app_id,
-        redirect_uri=META_CALLBACK_URL,
-        scopes=INSTAGRAM_LOGIN_SCOPES,
-        state=f"instagram:{account_name}",
-    )
-    announce_login_url_and_try_open(login_url)
+    # Lazy import avoids a sau_cli -> adapter -> sau_cli circular dependency.
+    from uploader.instagram_uploader.main import login_instagram_account as adapter_login_instagram_account
 
-    try:
-        code = wait_for_auth_code(
-            host=META_CALLBACK_HOST,
-            port=META_CALLBACK_PORT,
-            path=META_CALLBACK_PATH,
-        )
-        token_payload = exchange_code_for_token(
-            app_id=app_id,
-            app_secret=app_secret,
-            redirect_uri=META_CALLBACK_URL,
-            code=code,
-        )
-        access_token = str(token_payload.get("access_token") or "").strip()
-        if not access_token:
-            raise RuntimeError("meta token exchange response missing access_token")
-
-        profile = fetch_instagram_profile(access_token)
-        account_payload = build_instagram_account_state(
-            account_name=account_name,
-            access_token=access_token,
-            instagram_user_id=str(profile.get("user_id") or ""),
-            account_type=str(profile.get("account_type") or ""),
-            instagram_username=str(profile.get("username") or ""),
-            expires_in=token_payload.get("expires_in"),
-            granted_scopes=list(INSTAGRAM_LOGIN_SCOPES),
-        )
-        validate_instagram_account_state(account_payload)
-        save_account_state(account_file, account_payload)
-    except CliOperationError:
-        raise
-    except Exception as exc:
-        category = "capability_error" if _is_meta_capability_issue(exc) else "auth_error"
-        raise CliOperationError(
-            category=category,
-            platform="instagram",
-            action="login",
-            account_name=account_name,
-            retryable=category == "auth_error",
-            next_action=f"rerun sau instagram login --account {account_name}",
-            message=str(exc),
-        ) from exc
-
-    return {
-        "success": True,
-        "message": "Instagram login completed",
-        "account_file": str(account_file),
-    }
+    return await adapter_login_instagram_account(account_name)
 
 
 async def check_instagram_account(account_name: str) -> bool:
-    account_file = resolve_account_file("instagram", account_name)
-    if not account_file.exists():
-        return False
+    from uploader.instagram_uploader.main import check_instagram_account as adapter_check_instagram_account
 
-    try:
-        payload = load_account_state(account_file)
-        validate_instagram_account_state(payload)
-        profile = fetch_instagram_profile(str(payload.get("access_token")))
-        remote_user_id = str(profile.get("user_id") or "")
-        if not remote_user_id:
-            raise RuntimeError("instagram account state missing instagram_user_id target")
-        if remote_user_id != str(payload.get("instagram_user_id")):
-            raise RuntimeError(
-                "instagram account target mismatch between saved instagram_user_id and current token"
-            )
-    except CliOperationError:
-        raise
-    except Exception as exc:
-        category = "capability_error" if _is_meta_capability_issue(exc) else "auth_error"
-        raise CliOperationError(
-            category=category,
-            platform="instagram",
-            action="check",
-            account_name=account_name,
-            retryable=category == "auth_error",
-            next_action=f"rerun sau instagram login --account {account_name}",
-            message=str(exc),
-        ) from exc
-    return True
+    return await adapter_check_instagram_account(account_name)
 
 
 async def upload_instagram_video(request: InstagramVideoUploadRequest) -> Path:
-    raise _adapter_not_ready_error(
-        platform="instagram",
-        action="upload-video",
-        account_name=request.account_name,
-        message="Instagram video adapter is not available yet.",
-    )
+    from uploader.instagram_uploader.main import upload_instagram_video as adapter_upload_instagram_video
+
+    return await adapter_upload_instagram_video(request)
 
 
 async def upload_instagram_note(request: InstagramNoteUploadRequest) -> Path:
-    raise _adapter_not_ready_error(
-        platform="instagram",
-        action="upload-note",
-        account_name=request.account_name,
-        message="Instagram note adapter is not available yet.",
-    )
+    from uploader.instagram_uploader.main import upload_instagram_note as adapter_upload_instagram_note
+
+    return await adapter_upload_instagram_note(request)
 
 
 async def login_facebook_account(request: FacebookLoginRequest) -> dict:
