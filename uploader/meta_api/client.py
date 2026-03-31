@@ -6,6 +6,19 @@ META_GRAPH_API_BASE = "https://graph.facebook.com/v23.0"
 INSTAGRAM_GRAPH_API_BASE = "https://graph.instagram.com/v23.0"
 
 
+def _expect_dict_payload(payload: object, *, context: str) -> dict:
+    if not isinstance(payload, dict):
+        raise RuntimeError(f"{context} must be a JSON object")
+    return payload
+
+
+def _require_field(payload: dict, field: str, *, context: str) -> str:
+    value = payload.get(field)
+    if value in (None, ""):
+        raise RuntimeError(f"{context} missing required field '{field}'")
+    return str(value)
+
+
 def exchange_code_for_token(app_id: str, app_secret: str, redirect_uri: str, code: str) -> dict:
     response = requests.post(
         f"{META_GRAPH_API_BASE}/oauth/access_token",
@@ -59,3 +72,52 @@ def fetch_instagram_profile(access_token: str) -> dict:
     if "user_id" not in payload and payload.get("id"):
         payload["user_id"] = str(payload["id"])
     return payload
+
+
+def create_instagram_media_container(instagram_user_id: str, access_token: str, payload: dict) -> dict:
+    response = requests.post(
+        f"{META_GRAPH_API_BASE}/{instagram_user_id}/media",
+        data={**payload, "access_token": access_token},
+        timeout=30,
+    )
+    response.raise_for_status()
+    body = _expect_dict_payload(response.json(), context="instagram media container response")
+    _require_field(body, "id", context="instagram media container response")
+    return body
+
+
+def publish_instagram_media(instagram_user_id: str, access_token: str, creation_id: str) -> dict:
+    response = requests.post(
+        f"{META_GRAPH_API_BASE}/{instagram_user_id}/media_publish",
+        data={"creation_id": creation_id, "access_token": access_token},
+        timeout=30,
+    )
+    response.raise_for_status()
+    body = _expect_dict_payload(response.json(), context="instagram media publish response")
+    _require_field(body, "id", context="instagram media publish response")
+    return body
+
+
+def publish_facebook_photo(page_id: str, page_access_token: str, payload: dict) -> dict:
+    response = requests.post(
+        f"{META_GRAPH_API_BASE}/{page_id}/photos",
+        data={**payload, "access_token": page_access_token},
+        timeout=30,
+    )
+    response.raise_for_status()
+    body = _expect_dict_payload(response.json(), context="facebook photo publish response")
+    if not body.get("post_id") and not body.get("id"):
+        raise RuntimeError("facebook photo publish response missing required field 'post_id'")
+    return body
+
+
+def publish_facebook_video(page_id: str, page_access_token: str, payload: dict) -> dict:
+    response = requests.post(
+        f"{META_GRAPH_API_BASE}/{page_id}/videos",
+        data={**payload, "access_token": page_access_token},
+        timeout=30,
+    )
+    response.raise_for_status()
+    body = _expect_dict_payload(response.json(), context="facebook video publish response")
+    _require_field(body, "id", context="facebook video publish response")
+    return body

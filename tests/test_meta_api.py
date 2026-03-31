@@ -18,13 +18,19 @@ from uploader.meta_api.auth import (
     wait_for_auth_code,
 )
 from uploader.meta_api.client import (
+    create_instagram_media_container,
     exchange_code_for_token,
     fetch_facebook_pages,
     fetch_instagram_profile,
+    publish_facebook_photo,
+    publish_facebook_video,
+    publish_instagram_media,
 )
 from uploader.meta_api.runtime import (
     build_instagram_account_state,
     choose_facebook_page,
+    get_facebook_publish_target,
+    get_instagram_publish_target,
     save_account_state,
     validate_facebook_account_state,
     validate_instagram_account_state,
@@ -90,6 +96,43 @@ class MetaRuntimeTests(unittest.TestCase):
                     "page_access_token": "page-tok",
                 }
             )
+
+    def test_get_instagram_publish_target_returns_user_id_and_token(self):
+        target = get_instagram_publish_target(
+            {
+                "platform": "instagram",
+                "account_name": "brand",
+                "access_token": "tok",
+                "instagram_user_id": "1784",
+                "account_type": "BUSINESS",
+            }
+        )
+
+        self.assertEqual(target, ("1784", "tok"))
+
+    def test_get_instagram_publish_target_requires_instagram_user_id(self):
+        with self.assertRaisesRegex(RuntimeError, "missing instagram_user_id target"):
+            get_instagram_publish_target(
+                {
+                    "platform": "instagram",
+                    "account_name": "brand",
+                    "access_token": "tok",
+                    "account_type": "BUSINESS",
+                }
+            )
+
+    def test_get_facebook_publish_target_returns_page_id_and_page_access_token(self):
+        target = get_facebook_publish_target(
+            {
+                "platform": "facebook",
+                "account_name": "brand",
+                "user_access_token": "user-tok",
+                "page_id": "123",
+                "page_access_token": "page-tok",
+            }
+        )
+
+        self.assertEqual(target, ("123", "page-tok"))
 
 
 class MetaAuthTests(unittest.TestCase):
@@ -182,6 +225,111 @@ class MetaClientTests(unittest.TestCase):
 
         self.assertEqual(profile["user_id"], "1784")
         self.assertIn("graph.instagram.com", mock_get.call_args.args[0])
+
+    @patch("uploader.meta_api.client.requests.post")
+    def test_create_instagram_media_container_posts_expected_payload(self, mock_post):
+        response = MagicMock()
+        response.json.return_value = {"id": "1789"}
+        mock_post.return_value = response
+
+        container = create_instagram_media_container(
+            instagram_user_id="1784",
+            access_token="tok",
+            payload={"image_url": "https://cdn/a.jpg", "caption": "Launch"},
+        )
+
+        self.assertEqual(container["id"], "1789")
+        self.assertIn("/1784/media", mock_post.call_args.args[0])
+        self.assertEqual(
+            mock_post.call_args.kwargs["data"],
+            {
+                "image_url": "https://cdn/a.jpg",
+                "caption": "Launch",
+                "access_token": "tok",
+            },
+        )
+
+    @patch("uploader.meta_api.client.requests.post")
+    def test_publish_instagram_media_posts_to_media_publish_endpoint(self, mock_post):
+        response = MagicMock()
+        response.json.return_value = {"id": "1790"}
+        mock_post.return_value = response
+
+        result = publish_instagram_media(
+            instagram_user_id="1784",
+            access_token="tok",
+            creation_id="1789",
+        )
+
+        self.assertEqual(result["id"], "1790")
+        self.assertIn("/1784/media_publish", mock_post.call_args.args[0])
+        self.assertEqual(
+            mock_post.call_args.kwargs["data"],
+            {
+                "creation_id": "1789",
+                "access_token": "tok",
+            },
+        )
+
+    @patch("uploader.meta_api.client.requests.post")
+    def test_publish_instagram_media_requires_id_in_response(self, mock_post):
+        response = MagicMock()
+        response.json.return_value = {}
+        mock_post.return_value = response
+
+        with self.assertRaisesRegex(RuntimeError, "missing required field 'id'"):
+            publish_instagram_media(
+                instagram_user_id="1784",
+                access_token="tok",
+                creation_id="1789",
+            )
+
+    @patch("uploader.meta_api.client.requests.post")
+    def test_publish_facebook_photo_posts_to_page_photos(self, mock_post):
+        response = MagicMock()
+        response.json.return_value = {"post_id": "123_456"}
+        mock_post.return_value = response
+
+        result = publish_facebook_photo(
+            page_id="123",
+            page_access_token="tok",
+            payload={"url": "https://cdn/a.jpg", "caption": "Launch", "published": True},
+        )
+
+        self.assertEqual(result["post_id"], "123_456")
+        self.assertIn("/123/photos", mock_post.call_args.args[0])
+        self.assertEqual(
+            mock_post.call_args.kwargs["data"],
+            {
+                "url": "https://cdn/a.jpg",
+                "caption": "Launch",
+                "published": True,
+                "access_token": "tok",
+            },
+        )
+
+    @patch("uploader.meta_api.client.requests.post")
+    def test_publish_facebook_video_posts_to_page_videos(self, mock_post):
+        response = MagicMock()
+        response.json.return_value = {"id": "789"}
+        mock_post.return_value = response
+
+        result = publish_facebook_video(
+            page_id="123",
+            page_access_token="tok",
+            payload={"file_url": "https://cdn/a.mp4", "description": "Launch"},
+        )
+
+        self.assertEqual(result["id"], "789")
+        self.assertIn("/123/videos", mock_post.call_args.args[0])
+        self.assertEqual(
+            mock_post.call_args.kwargs["data"],
+            {
+                "file_url": "https://cdn/a.mp4",
+                "description": "Launch",
+                "access_token": "tok",
+            },
+        )
 
 
 if __name__ == "__main__":

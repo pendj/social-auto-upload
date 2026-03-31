@@ -84,7 +84,7 @@ def build_facebook_account_state(
     expires_at: str | None = None,
     expires_in: int | str | None = None,
     granted_scopes: list[str] | None = None,
-    publish_mode: str = "native_or_managed",
+    publish_mode: str = "managed",
 ) -> dict:
     return {
         "platform": "facebook",
@@ -127,3 +127,25 @@ def validate_facebook_account_state(payload: dict) -> dict:
     if not payload.get("page_access_token"):
         raise RuntimeError("facebook account state missing page_access_token target")
     return payload
+
+
+def get_instagram_publish_target(payload: dict) -> tuple[str, str]:
+    validated = validate_instagram_account_state(payload)
+    instagram_user_id = str(validated.get("instagram_user_id") or "").strip()
+    access_token = str(validated.get("access_token") or "").strip()
+    if not instagram_user_id:
+        raise RuntimeError("instagram account state missing instagram_user_id target")
+    if not access_token:
+        raise RuntimeError("instagram account state missing access_token")
+    return instagram_user_id, access_token
+
+
+def get_facebook_publish_target(payload: dict) -> tuple[str, str]:
+    validated = validate_facebook_account_state(payload)
+    page_id = str(validated.get("page_id") or "").strip()
+    page_access_token = str(validated.get("page_access_token") or "").strip()
+    if not page_id:
+        raise RuntimeError("facebook account state missing page_id target")
+    if not page_access_token:
+        raise RuntimeError("facebook account state missing page_access_token target")
+    return page_id, page_access_token

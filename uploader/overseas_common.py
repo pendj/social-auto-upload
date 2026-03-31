@@ -55,6 +55,47 @@ class InstagramNoteUploadRequest:
     publish_date: datetime | int
 
 
+@dataclass(slots=True)
+class FacebookVideoUploadRequest:
+    account_name: str
+    video_file: Path
+    title: str
+    description: str
+    tags: list[str]
+    publish_date: datetime | int
+    thumbnail_file: Path | None = None
+
+
+@dataclass(slots=True)
+class FacebookNoteUploadRequest:
+    account_name: str
+    image_files: list[Path]
+    title: str
+    note: str
+    tags: list[str]
+    publish_date: datetime | int
+
+
+@dataclass(slots=True)
+class XTextPostRequest:
+    account_name: str
+    text: str
+
+
+@dataclass(slots=True)
+class XImagePostRequest:
+    account_name: str
+    image_files: list[Path]
+    text: str
+
+
+@dataclass(slots=True)
+class XVideoPostRequest:
+    account_name: str
+    video_file: Path
+    text: str
+
+
 def resolve_runtime_home() -> Path:
     return Path(BASE_DIR)
 
