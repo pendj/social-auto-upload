@@ -528,18 +528,40 @@ class SchedulerCliIntegrationTests(unittest.TestCase):
         self.assertEqual(summer["scheduled_timezone"], "America/New_York")
         self.assertEqual(summer["scheduled_utc"], "2026-07-15T16:00:00+00:00")
 
-    def test_normalize_schedule_for_storage_handles_dst_boundary_times(self):
-        schedule_fields = sau_cli.normalize_schedule_for_storage(
-            datetime(2026, 11, 1, 1, 30, 0),
-            local_timezone=ZoneInfo("America/New_York"),
-        )
+    def test_normalize_schedule_for_storage_rejects_ambiguous_local_time(self):
+        with self.assertRaises(ValueError) as ctx:
+            sau_cli.normalize_schedule_for_storage(
+                datetime(2026, 11, 1, 1, 30, 0),
+                local_timezone=ZoneInfo("America/New_York"),
+            )
 
-        self.assertEqual(schedule_fields["scheduled_timezone"], "America/New_York")
-        self.assertEqual(schedule_fields["scheduled_local"], "2026-11-01T01:30:00")
-        self.assertIn(
-            schedule_fields["scheduled_utc"],
-            {
-                "2026-11-01T05:30:00+00:00",
-                "2026-11-01T06:30:00+00:00",
-            },
-        )
+        self.assertIn("ambiguous", str(ctx.exception))
+
+    def test_normalize_schedule_for_storage_rejects_nonexistent_local_time(self):
+        with self.assertRaises(ValueError) as ctx:
+            sau_cli.normalize_schedule_for_storage(
+                datetime(2026, 3, 8, 2, 30, 0),
+                local_timezone=ZoneInfo("America/New_York"),
+            )
+
+        self.assertIn("does not exist", str(ctx.exception))
+
+    def test_enqueue_scheduled_job_surfaces_schedule_error_for_ambiguous_local_time(self):
+        with self.assertRaises(sau_cli.CliOperationError) as ctx:
+            sau_cli.enqueue_scheduled_job(
+                db_path=Path("/tmp/publish_scheduler.sqlite3"),
+                platform="instagram",
+                account_name="brand",
+                action="upload-note",
+                payload={"title": "Launch"},
+                raw_schedule=datetime(2026, 11, 1, 1, 30, 0),
+                now=datetime(2026, 10, 1, 12, 0, tzinfo=timezone.utc),
+                local_timezone=ZoneInfo("America/New_York"),
+            )
+
+        error = ctx.exception
+        self.assertEqual(error.category, "schedule_error")
+        self.assertEqual(error.platform, "instagram")
+        self.assertEqual(error.action, "upload-note")
+        self.assertIn("ambiguous", error.message)
+        self.assertIn("choose an unambiguous local time", error.next_action)

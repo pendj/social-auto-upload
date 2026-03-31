@@ -301,8 +301,28 @@ def _resolve_local_timezone(local_timezone: str | tzinfo | None = None) -> tuple
     return current_tz, str(current_tz)
 
 
+def _attach_zoneinfo_wall_time(raw_schedule: datetime, local_tz: ZoneInfo) -> datetime:
+    valid_candidates: list[datetime] = []
+    candidate_utc_values: set[datetime] = set()
+    for fold in (0, 1):
+        candidate = raw_schedule.replace(tzinfo=local_tz, fold=fold)
+        candidate_utc = candidate.astimezone(timezone.utc)
+        roundtrip = candidate_utc.astimezone(local_tz).replace(tzinfo=None)
+        if roundtrip == raw_schedule:
+            valid_candidates.append(candidate)
+            candidate_utc_values.add(candidate_utc)
+
+    if not valid_candidates:
+        raise ValueError(f"scheduled local time does not exist in timezone {local_tz.key}")
+    if len(candidate_utc_values) > 1:
+        raise ValueError(f"scheduled local time is ambiguous in timezone {local_tz.key}")
+    return valid_candidates[0]
+
+
 def _attach_local_timezone(raw_schedule: datetime, local_tz: tzinfo) -> datetime:
     if raw_schedule.tzinfo is None:
+        if isinstance(local_tz, ZoneInfo):
+            return _attach_zoneinfo_wall_time(raw_schedule, local_tz)
         return raw_schedule.replace(tzinfo=local_tz)
     return raw_schedule.astimezone(local_tz)
 
@@ -337,7 +357,21 @@ def enqueue_scheduled_job(
     local_timezone: str | tzinfo | None = None,
 ) -> dict:
     initialize_db(db_path)
-    schedule_fields = normalize_schedule_for_storage(raw_schedule, local_timezone=local_timezone)
+    try:
+        schedule_fields = normalize_schedule_for_storage(raw_schedule, local_timezone=local_timezone)
+    except ValueError as exc:
+        next_action = "choose a local time that exists in the selected timezone and retry"
+        if "ambiguous" in str(exc):
+            next_action = "choose an unambiguous local time and retry"
+        raise CliOperationError(
+            category="schedule_error",
+            platform=platform,
+            action=action,
+            account_name=account_name,
+            retryable=False,
+            next_action=next_action,
+            message=str(exc),
+        ) from exc
     current_time = now or datetime.now(timezone.utc)
     if current_time.tzinfo is None:
         current_time = current_time.replace(tzinfo=timezone.utc)
