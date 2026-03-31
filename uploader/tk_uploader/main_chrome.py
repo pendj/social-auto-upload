@@ -39,23 +39,21 @@ async def cookie_auth(account_file):
             return True
 
 
-async def tiktok_setup(account_file, handle=False):
+async def tiktok_setup(account_file, handle=False, headless=True):
     account_file = get_absolute_path(account_file, "tk_uploader")
     if not os.path.exists(account_file) or not await cookie_auth(account_file):
         if not handle:
             return False
         tiktok_logger.info('[+] cookie file is not existed or expired. Now open the browser auto. Please login with your way(gmail phone, whatever, the cookie file will generated after login')
-        await get_tiktok_cookie(account_file)
+        await get_tiktok_cookie(account_file, headless=headless)
     return True
 
 
-async def get_tiktok_cookie(account_file):
+async def get_tiktok_cookie(account_file, headless=True):
     async with async_playwright() as playwright:
         options = {
-            'args': [
-                '--lang en-GB',
-            ],
-            'headless': LOCAL_CHROME_HEADLESS,  # Set headless option here
+            "args": ["--lang", "en-GB"],
+            "headless": headless,
         }
         # Make sure to run headed.
         browser = await playwright.chromium.launch(**options)

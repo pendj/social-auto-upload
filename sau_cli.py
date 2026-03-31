@@ -248,27 +248,98 @@ async def run_scheduled_jobs() -> int:
 
 
 async def login_tiktok_account(account_name: str, headless: bool = True) -> dict:
-    _ = headless
-    raise _adapter_not_ready_error(
-        platform="tiktok",
-        action="login",
-        account_name=account_name,
-        message="TikTok login adapter is not available yet.",
-    )
+    from uploader.tk_uploader.main_chrome import tiktok_setup as adapter_tiktok_setup
+
+    account_file = resolve_account_file("tiktok", account_name)
+    try:
+        is_ready = await adapter_tiktok_setup(str(account_file), handle=True, headless=headless)
+    except Exception as exc:
+        raise CliOperationError(
+            category="auth_error",
+            platform="tiktok",
+            action="login",
+            account_name=account_name,
+            retryable=True,
+            next_action=f"rerun sau tiktok login --account {account_name}",
+            message=f"TikTok login failed: {exc}",
+        ) from exc
+
+    if not is_ready:
+        return {
+            "success": False,
+            "message": f"TikTok cookie is missing or expired: {account_file}. Run `sau tiktok login --account {account_name}` first.",
+            "account_file": str(account_file),
+        }
+
+    return {
+        "success": True,
+        "message": "TikTok login completed",
+        "account_file": str(account_file),
+    }
 
 
 async def check_tiktok_account(account_name: str) -> bool:
+    from uploader.tk_uploader.main_chrome import tiktok_setup as adapter_tiktok_setup
+
     account_file = resolve_account_file("tiktok", account_name)
-    return account_file.exists()
+    if not account_file.exists():
+        return False
+    return await adapter_tiktok_setup(str(account_file), handle=False)
 
 
 async def upload_tiktok_video(request: TiktokVideoUploadRequest) -> Path:
-    raise _adapter_not_ready_error(
-        platform="tiktok",
-        action="upload-video",
-        account_name=request.account_name,
-        message="TikTok upload adapter is not available yet.",
-    )
+    from uploader.tk_uploader.main_chrome import TiktokVideo, tiktok_setup as adapter_tiktok_setup
+
+    account_file = resolve_account_file("tiktok", request.account_name)
+    try:
+        is_ready = await adapter_tiktok_setup(str(account_file), handle=False, headless=request.headless)
+    except Exception as exc:
+        raise CliOperationError(
+            category="auth_error",
+            platform="tiktok",
+            action="upload-video",
+            account_name=request.account_name,
+            retryable=True,
+            next_action=f"Run `sau tiktok login --account {request.account_name}` first",
+            message="TikTok cookie validation failed",
+        ) from exc
+
+    if not is_ready:
+        raise CliOperationError(
+            category="auth_error",
+            platform="tiktok",
+            action="upload-video",
+            account_name=request.account_name,
+            retryable=True,
+            next_action=f"Run `sau tiktok login --account {request.account_name}` first",
+            message=f"TikTok cookie is missing or expired: {account_file}",
+        )
+
+    try:
+        app = TiktokVideo(
+            title=request.title,
+            file_path=str(request.video_file),
+            tags=request.tags,
+            publish_date=request.publish_date,
+            account_file=str(account_file),
+            thumbnail_path=str(request.thumbnail_file) if request.thumbnail_file else None,
+        )
+        app.headless = request.headless
+        await app.main()
+    except CliOperationError:
+        raise
+    except Exception as exc:
+        raise CliOperationError(
+            category="publish_error",
+            platform="tiktok",
+            action="upload-video",
+            account_name=request.account_name,
+            retryable=True,
+            next_action=f"rerun sau tiktok upload-video --account {request.account_name}",
+            message="TikTok upload failed",
+        ) from exc
+
+    return account_file
 
 
 def _resolve_meta_app_credentials(*, platform: str, action: str, account_name: str) -> tuple[str, str]:

@@ -197,3 +197,26 @@ class OverseasCliDispatchTests(unittest.TestCase):
             "not_retryable - boom. Next: inspect traceback and fix the implementation",
             joined,
         )
+
+
+class TiktokCliTests(unittest.TestCase):
+    def test_tiktok_upload_video_accepts_schedule(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            video_path = Path(tmp_dir) / "demo.mp4"
+            video_path.write_bytes(b"video")
+            parser = sau_cli.build_parser()
+            args = parser.parse_args(
+                [
+                    "tiktok",
+                    "upload-video",
+                    "--account",
+                    "brand",
+                    "--file",
+                    str(video_path),
+                    "--title",
+                    "Launch",
+                    "--schedule",
+                    "2026-03-30 20:00",
+                ]
+            )
+        self.assertIsNotNone(args.schedule)
