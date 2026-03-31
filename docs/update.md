@@ -49,11 +49,24 @@ sau douyin --help
 sau kuaishou --help
 sau xiaohongshu --help
 sau bilibili --help
+sau tiktok --help
+sau instagram --help
+sau facebook --help
+sau scheduler --help
 sau douyin check --account your_account
 sau kuaishou check --account your_account
 sau xiaohongshu check --account your_account
 sau bilibili check --account your_account
+sau tiktok check --account your_account
+sau instagram check --account your_account
+sau facebook check --account your_account
+sau scheduler run-due
 ```
+
+补充：
+
+- `sau scheduler run-due` 当前可用于验证 scheduler 入口是否可调用
+- 对 Instagram / Facebook 来说，它不等价于本地文件直发链路已经完整可用
 
 如果你在使用 skill，也建议同步看一下：
 
@@ -89,6 +102,10 @@ sau douyin --help
 sau kuaishou --help
 sau xiaohongshu --help
 sau bilibili --help
+sau tiktok --help
+sau instagram --help
+sau facebook --help
+sau scheduler --help
 ```
 
 5. 如果任务是浏览器平台链路，再继续验证：
@@ -98,6 +115,10 @@ sau douyin check --account test
 sau kuaishou check --account test
 sau xiaohongshu check --account test
 sau bilibili check --account test
+sau tiktok check --account test
+sau instagram check --account test
+sau facebook check --account test
+sau scheduler run-due
 ```
 
 6. 如果用户依赖 skill，再检查这些路径是否仍存在且契约没变：

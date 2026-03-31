@@ -2,13 +2,23 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
+import os
 import sys
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, tzinfo, timezone
 from pathlib import Path
 from typing import Iterable, Sequence
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from conf import BASE_DIR
+from conf import (
+    META_APP_ID,
+    META_APP_SECRET,
+    META_CALLBACK_HOST,
+    META_CALLBACK_PATH,
+    META_CALLBACK_PORT,
+    META_CALLBACK_URL,
+)
 from uploader.bilibili_uploader.runtime import run_biliup_command
 from uploader.douyin_uploader.main import (
     DOUYIN_PUBLISH_STRATEGY_IMMEDIATE,
@@ -26,6 +36,23 @@ from uploader.ks_uploader.main import (
     cookie_auth as kuaishou_cookie_auth,
     ks_setup,
 )
+from uploader.meta_api.auth import FACEBOOK_LOGIN_SCOPES, announce_login_url_and_try_open, build_login_url, wait_for_auth_code
+from uploader.meta_api.client import exchange_code_for_token, fetch_facebook_pages
+from uploader.meta_api.runtime import (
+    build_facebook_account_state,
+    choose_facebook_page,
+    load_account_state,
+    save_account_state,
+    validate_facebook_account_state,
+)
+from uploader.overseas_common import (
+    CliOperationError,
+    InstagramNoteUploadRequest,
+    InstagramVideoUploadRequest,
+    resolve_account_file,
+    resolve_runtime_home,
+)
+from uploader.publish_scheduler.store import create_job, initialize_db
 from uploader.xiaohongshu_uploader.main import (
     XIAOHONGSHU_PUBLISH_STRATEGY_IMMEDIATE,
     XIAOHONGSHU_PUBLISH_STRATEGY_SCHEDULED,
@@ -132,18 +159,51 @@ class BilibiliVideoUploadRequest:
     publish_date: datetime | int
 
 
+@dataclass(slots=True)
+class TiktokVideoUploadRequest:
+    account_name: str
+    video_file: Path
+    title: str
+    description: str
+    tags: list[str]
+    publish_date: datetime | int
+    thumbnail_file: Path | None = None
+    debug: bool = True
+    headless: bool = True
+
+
+@dataclass(slots=True)
+class FacebookLoginRequest:
+    account_name: str
+    page_id: str | None = None
+
+
+@dataclass(slots=True)
+class FacebookVideoUploadRequest:
+    account_name: str
+    video_file: Path
+    title: str
+    description: str
+    tags: list[str]
+    publish_date: datetime | int
+    thumbnail_file: Path | None = None
+
+
+@dataclass(slots=True)
+class FacebookNoteUploadRequest:
+    account_name: str
+    image_files: list[Path]
+    title: str
+    note: str
+    tags: list[str]
+    publish_date: datetime | int
+
+
 def has_interactive_terminal() -> bool:
     return sys.stdin.isatty() and sys.stdout.isatty()
 
-
-def resolve_runtime_home() -> Path:
-    return Path(BASE_DIR)
-
-
-def resolve_account_file(platform: str, account_name: str) -> Path:
-    account_file = resolve_runtime_home() / "cookies" / f"{platform}_{account_name}.json"
-    account_file.parent.mkdir(exist_ok=True)
-    return account_file
+def resolve_scheduler_db_path() -> Path:
+    return resolve_runtime_home() / "publish_scheduler.sqlite3"
 
 
 def parse_tags(raw_tags: str | None) -> list[str]:
@@ -166,6 +226,374 @@ def parse_schedule(raw_schedule: str | None) -> datetime | int:
     if not raw_schedule:
         return 0
     return datetime.strptime(raw_schedule, SCHEDULE_FORMAT)
+
+
+def _adapter_not_ready_error(
+    *,
+    platform: str,
+    action: str,
+    account_name: str,
+    message: str,
+) -> CliOperationError:
+    return CliOperationError(
+        category="capability_error",
+        platform=platform,
+        action=action,
+        account_name=account_name,
+        retryable=False,
+        next_action=f"implement {platform} adapter first",
+        message=message,
+    )
+
+
+async def run_scheduled_jobs() -> int:
+    from uploader.publish_scheduler.runner import run_due_jobs
+
+    db_path = resolve_scheduler_db_path()
+    initialize_db(db_path)
+    return await run_due_jobs(db_path)
+
+
+def _resolve_local_timezone_name() -> str | None:
+    env_tz = os.environ.get("TZ", "").strip()
+    if env_tz:
+        return env_tz
+
+    timezone_file = Path("/etc/timezone")
+    if timezone_file.is_file():
+        tz_name = timezone_file.read_text(encoding="utf-8").strip()
+        if tz_name:
+            return tz_name
+
+    localtime_file = Path("/etc/localtime")
+    zoneinfo_root = Path("/usr/share/zoneinfo")
+    try:
+        resolved_localtime = localtime_file.resolve()
+    except OSError:
+        return None
+
+    if zoneinfo_root in resolved_localtime.parents:
+        return str(resolved_localtime.relative_to(zoneinfo_root))
+    return None
+
+
+def _resolve_local_timezone(local_timezone: str | tzinfo | None = None) -> tuple[tzinfo, str]:
+    if isinstance(local_timezone, str):
+        zone = ZoneInfo(local_timezone)
+        return zone, local_timezone
+    if isinstance(local_timezone, ZoneInfo):
+        return local_timezone, local_timezone.key
+    if local_timezone is not None:
+        return local_timezone, str(local_timezone)
+
+    current_tz = datetime.now().astimezone().tzinfo or timezone.utc
+    if isinstance(current_tz, ZoneInfo):
+        return current_tz, current_tz.key
+
+    zone_name = _resolve_local_timezone_name()
+    if zone_name:
+        try:
+            zone = ZoneInfo(zone_name)
+            return zone, zone_name
+        except ZoneInfoNotFoundError:
+            pass
+
+    return current_tz, str(current_tz)
+
+
+def _attach_zoneinfo_wall_time(raw_schedule: datetime, local_tz: ZoneInfo) -> datetime:
+    valid_candidates: list[datetime] = []
+    candidate_utc_values: set[datetime] = set()
+    for fold in (0, 1):
+        candidate = raw_schedule.replace(tzinfo=local_tz, fold=fold)
+        candidate_utc = candidate.astimezone(timezone.utc)
+        roundtrip = candidate_utc.astimezone(local_tz).replace(tzinfo=None)
+        if roundtrip == raw_schedule:
+            valid_candidates.append(candidate)
+            candidate_utc_values.add(candidate_utc)
+
+    if not valid_candidates:
+        raise ValueError(f"scheduled local time does not exist in timezone {local_tz.key}")
+    if len(candidate_utc_values) > 1:
+        raise ValueError(f"scheduled local time is ambiguous in timezone {local_tz.key}")
+    return valid_candidates[0]
+
+
+def _attach_local_timezone(raw_schedule: datetime, local_tz: tzinfo) -> datetime:
+    if raw_schedule.tzinfo is None:
+        if isinstance(local_tz, ZoneInfo):
+            return _attach_zoneinfo_wall_time(raw_schedule, local_tz)
+        return raw_schedule.replace(tzinfo=local_tz)
+    return raw_schedule.astimezone(local_tz)
+
+
+def normalize_schedule_for_storage(
+    raw_schedule: datetime,
+    local_timezone: str | tzinfo | None = None,
+) -> dict:
+    local_tz, timezone_name = _resolve_local_timezone(local_timezone)
+    scheduled_local = _attach_local_timezone(raw_schedule, local_tz)
+    scheduled_utc = scheduled_local.astimezone(timezone.utc)
+    return {
+        "scheduled_local": scheduled_local.replace(tzinfo=None).isoformat(timespec="seconds"),
+        "scheduled_timezone": timezone_name,
+        "scheduled_utc": scheduled_utc.isoformat(timespec="seconds"),
+    }
+
+
+def _format_schedule_for_cli(scheduled_local: str) -> str:
+    return datetime.fromisoformat(scheduled_local).strftime("%Y-%m-%d %H:%M")
+
+
+def enqueue_scheduled_job(
+    *,
+    db_path: Path,
+    platform: str,
+    account_name: str,
+    action: str,
+    payload: dict,
+    raw_schedule: datetime,
+    now: datetime | None = None,
+    local_timezone: str | tzinfo | None = None,
+) -> dict:
+    initialize_db(db_path)
+    try:
+        schedule_fields = normalize_schedule_for_storage(raw_schedule, local_timezone=local_timezone)
+    except ValueError as exc:
+        next_action = "choose a local time that exists in the selected timezone and retry"
+        if "ambiguous" in str(exc):
+            next_action = "choose an unambiguous local time and retry"
+        raise CliOperationError(
+            category="schedule_error",
+            platform=platform,
+            action=action,
+            account_name=account_name,
+            retryable=False,
+            next_action=next_action,
+            message=str(exc),
+        ) from exc
+    current_time = now or datetime.now(timezone.utc)
+    if current_time.tzinfo is None:
+        current_time = current_time.replace(tzinfo=timezone.utc)
+    scheduled_utc = datetime.fromisoformat(schedule_fields["scheduled_utc"])
+    if scheduled_utc <= current_time.astimezone(timezone.utc):
+        raise CliOperationError(
+            category="schedule_error",
+            platform=platform,
+            action=action,
+            account_name=account_name,
+            retryable=False,
+            next_action="choose a future schedule time and retry",
+            message="scheduled publish time must be in the future",
+        )
+    job_id = create_job(
+        db_path,
+        {
+            "platform": platform,
+            "account_name": account_name,
+            "action": action,
+            "payload_json": json.dumps(payload, ensure_ascii=False),
+            "scheduled_local": schedule_fields["scheduled_local"],
+            "scheduled_timezone": schedule_fields["scheduled_timezone"],
+            "scheduled_utc": schedule_fields["scheduled_utc"],
+        },
+    )
+    return {"job_id": job_id, **schedule_fields}
+
+
+def _tiktok_login_guidance(account_name: str) -> str:
+    return f"Run sau tiktok login --account {account_name} first"
+
+
+def _tiktok_login_failure_result(account_name: str, account_file: Path) -> dict:
+    return {
+        "success": False,
+        "message": f"TikTok cookie is missing or expired. {_tiktok_login_guidance(account_name)}",
+        "account_file": str(account_file),
+    }
+
+
+def _tiktok_auth_error(*, action: str, account_name: str, message: str) -> CliOperationError:
+    return CliOperationError(
+        category="auth_error",
+        platform="tiktok",
+        action=action,
+        account_name=account_name,
+        retryable=True,
+        next_action=_tiktok_login_guidance(account_name),
+        message=message,
+    )
+
+
+async def login_tiktok_account(account_name: str, headless: bool = True) -> dict:
+    from uploader.tk_uploader.main_chrome import tiktok_setup as adapter_tiktok_setup
+
+    account_file = resolve_account_file("tiktok", account_name)
+    try:
+        is_ready = await adapter_tiktok_setup(str(account_file), handle=True, headless=headless)
+    except Exception:
+        return _tiktok_login_failure_result(account_name, account_file)
+
+    if not is_ready:
+        return _tiktok_login_failure_result(account_name, account_file)
+
+    try:
+        is_valid = await check_tiktok_account(account_name)
+    except Exception:
+        return _tiktok_login_failure_result(account_name, account_file)
+
+    if not is_valid:
+        return _tiktok_login_failure_result(account_name, account_file)
+
+    return {
+        "success": True,
+        "message": "TikTok login completed",
+        "account_file": str(account_file),
+    }
+
+
+async def check_tiktok_account(account_name: str) -> bool:
+    from uploader.tk_uploader.main_chrome import tiktok_setup as adapter_tiktok_setup
+
+    account_file = resolve_account_file("tiktok", account_name)
+    if not account_file.exists():
+        return False
+    try:
+        return await adapter_tiktok_setup(str(account_file), handle=False)
+    except Exception as exc:
+        raise _tiktok_auth_error(
+            action="check",
+            account_name=account_name,
+            message="TikTok cookie validation failed",
+        ) from exc
+
+
+async def upload_tiktok_video(request: TiktokVideoUploadRequest) -> Path:
+    from uploader.tk_uploader.main_chrome import TiktokVideo, tiktok_setup as adapter_tiktok_setup
+
+    account_file = resolve_account_file("tiktok", request.account_name)
+    try:
+        is_ready = await adapter_tiktok_setup(str(account_file), handle=False, headless=request.headless)
+    except Exception as exc:
+        raise _tiktok_auth_error(
+            action="upload-video",
+            account_name=request.account_name,
+            message="TikTok cookie validation failed",
+        ) from exc
+
+    if not is_ready:
+        raise _tiktok_auth_error(
+            action="upload-video",
+            account_name=request.account_name,
+            message="TikTok cookie is missing or expired",
+        )
+
+    try:
+        app = TiktokVideo(
+            title=request.title,
+            file_path=str(request.video_file),
+            tags=request.tags,
+            publish_date=request.publish_date,
+            account_file=str(account_file),
+            thumbnail_path=str(request.thumbnail_file) if request.thumbnail_file else None,
+        )
+        app.headless = request.headless
+        await app.main()
+    except CliOperationError:
+        raise
+    except Exception as exc:
+        raise CliOperationError(
+            category="publish_error",
+            platform="tiktok",
+            action="upload-video",
+            account_name=request.account_name,
+            retryable=True,
+            next_action=f"rerun sau tiktok upload-video --account {request.account_name}",
+            message="TikTok upload failed",
+        ) from exc
+
+    return account_file
+
+
+def _resolve_meta_app_credentials(*, platform: str, action: str, account_name: str) -> tuple[str, str]:
+    app_id = META_APP_ID.strip()
+    app_secret = META_APP_SECRET.strip()
+    if not app_id or not app_secret:
+        raise CliOperationError(
+            category="auth_error",
+            platform=platform,
+            action=action,
+            account_name=account_name,
+            retryable=False,
+            next_action="set META_APP_ID and META_APP_SECRET in conf.py or environment",
+            message="Meta app credentials are missing",
+        )
+    return app_id, app_secret
+
+
+def _is_meta_capability_issue(exc: Exception) -> bool:
+    message = str(exc).lower()
+    markers = (
+        "account state missing",
+        "requires --page-id",
+        "no publishable pages",
+        "page_id",
+        "instagram_user_id",
+        "target",
+    )
+    if "meta token exchange response missing access_token" in message:
+        return False
+    return any(marker in message for marker in markers)
+
+
+async def login_instagram_account(account_name: str) -> dict:
+    # Lazy import avoids a sau_cli -> adapter -> sau_cli circular dependency.
+    from uploader.instagram_uploader.main import login_instagram_account as adapter_login_instagram_account
+
+    return await adapter_login_instagram_account(account_name)
+
+
+async def check_instagram_account(account_name: str) -> bool:
+    from uploader.instagram_uploader.main import check_instagram_account as adapter_check_instagram_account
+
+    return await adapter_check_instagram_account(account_name)
+
+
+async def upload_instagram_video(request: InstagramVideoUploadRequest) -> Path:
+    from uploader.instagram_uploader.main import upload_instagram_video as adapter_upload_instagram_video
+
+    return await adapter_upload_instagram_video(request)
+
+
+async def upload_instagram_note(request: InstagramNoteUploadRequest) -> Path:
+    from uploader.instagram_uploader.main import upload_instagram_note as adapter_upload_instagram_note
+
+    return await adapter_upload_instagram_note(request)
+
+
+async def login_facebook_account(request: FacebookLoginRequest) -> dict:
+    # Lazy import avoids a sau_cli -> adapter -> sau_cli circular dependency.
+    from uploader.facebook_uploader.main import login_facebook_account as adapter_login_facebook_account
+
+    return await adapter_login_facebook_account(request)
+
+
+async def check_facebook_account(account_name: str) -> bool:
+    from uploader.facebook_uploader.main import check_facebook_account as adapter_check_facebook_account
+
+    return await adapter_check_facebook_account(account_name)
+
+
+async def upload_facebook_video(request: FacebookVideoUploadRequest) -> Path:
+    from uploader.facebook_uploader.main import upload_facebook_video as adapter_upload_facebook_video
+
+    return await adapter_upload_facebook_video(request)
+
+
+async def upload_facebook_note(request: FacebookNoteUploadRequest) -> Path:
+    from uploader.facebook_uploader.main import upload_facebook_note as adapter_upload_facebook_note
+
+    return await adapter_upload_facebook_note(request)
 
 
 async def login_douyin_account(account_name: str, headless: bool = True) -> dict:
@@ -541,10 +969,492 @@ def build_parser() -> argparse.ArgumentParser:
     bilibili_upload_video_parser.add_argument("--tid", required=True, type=int, help="Bilibili category id")
     bilibili_upload_video_parser.add_argument("--tags", default="", help="Comma-separated tags, such as tag1,tag2")
     bilibili_upload_video_parser.add_argument("--schedule", type=schedule_value, help=f"Schedule time in {schedule_help}")
+
+    tiktok_parser = platform_parsers.add_parser("tiktok", help="TikTok operations")
+    tiktok_actions = tiktok_parser.add_subparsers(dest="action", required=True)
+    for action_name in ("login", "check"):
+        action_parser = tiktok_actions.add_parser(action_name, help=f"TikTok {action_name}")
+        action_parser.add_argument("--account", required=True, help="TikTok user-defined account_name")
+        if action_name == "login":
+            add_runtime_flags(action_parser)
+    tiktok_upload_video_parser = tiktok_actions.add_parser("upload-video", help="Upload one video to TikTok")
+    tiktok_upload_video_parser.add_argument("--account", required=True, help="TikTok user-defined account_name")
+    tiktok_upload_video_parser.add_argument("--file", required=True, type=existing_file_path, help="Video file path")
+    tiktok_upload_video_parser.add_argument("--title", required=True, help="Video title")
+    tiktok_upload_video_parser.add_argument("--desc", default="", help="Optional video description")
+    tiktok_upload_video_parser.add_argument("--tags", default="", help="Comma-separated tags, such as tag1,tag2")
+    tiktok_upload_video_parser.add_argument("--schedule", type=schedule_value, help=f"Schedule time in {schedule_help}")
+    tiktok_upload_video_parser.add_argument("--thumbnail", type=existing_file_path, help="Optional thumbnail path")
+    add_runtime_flags(tiktok_upload_video_parser)
+
+    instagram_parser = platform_parsers.add_parser("instagram", help="Instagram operations")
+    instagram_actions = instagram_parser.add_subparsers(dest="action", required=True)
+    for action_name in ("login", "check"):
+        action_parser = instagram_actions.add_parser(action_name, help=f"Instagram {action_name}")
+        action_parser.add_argument("--account", required=True, help="Instagram user-defined account_name")
+    instagram_upload_video_parser = instagram_actions.add_parser("upload-video", help="Upload one video to Instagram")
+    instagram_upload_video_parser.add_argument("--account", required=True, help="Instagram user-defined account_name")
+    instagram_upload_video_parser.add_argument("--file", required=True, type=existing_file_path, help="Video file path")
+    instagram_upload_video_parser.add_argument("--title", required=True, help="Video title")
+    instagram_upload_video_parser.add_argument("--desc", default="", help="Optional video description")
+    instagram_upload_video_parser.add_argument("--tags", default="", help="Comma-separated tags, such as tag1,tag2")
+    instagram_upload_video_parser.add_argument("--schedule", type=schedule_value, help=f"Schedule time in {schedule_help}")
+    instagram_upload_note_parser = instagram_actions.add_parser("upload-note", help="Upload one note to Instagram")
+    instagram_upload_note_parser.add_argument(
+        "--account", required=True, help="Instagram user-defined account_name"
+    )
+    instagram_upload_note_parser.add_argument(
+        "--images", required=True, nargs="+", type=existing_file_path, help="Image file paths"
+    )
+    instagram_upload_note_parser.add_argument("--title", required=True, help="Note title")
+    instagram_upload_note_parser.add_argument("--note", default="", help="Optional note content")
+    instagram_upload_note_parser.add_argument("--tags", default="", help="Comma-separated tags, such as tag1,tag2")
+    instagram_upload_note_parser.add_argument("--schedule", type=schedule_value, help=f"Schedule time in {schedule_help}")
+
+    facebook_parser = platform_parsers.add_parser("facebook", help="Facebook operations")
+    facebook_actions = facebook_parser.add_subparsers(dest="action", required=True)
+    facebook_login_parser = facebook_actions.add_parser("login", help="Facebook login")
+    facebook_login_parser.add_argument("--account", required=True, help="Facebook user-defined account_name")
+    facebook_login_parser.add_argument("--page-id", default=None, help="Optional Facebook page id")
+    facebook_check_parser = facebook_actions.add_parser("check", help="Facebook check")
+    facebook_check_parser.add_argument("--account", required=True, help="Facebook user-defined account_name")
+    facebook_upload_video_parser = facebook_actions.add_parser("upload-video", help="Upload one video to Facebook")
+    facebook_upload_video_parser.add_argument("--account", required=True, help="Facebook user-defined account_name")
+    facebook_upload_video_parser.add_argument("--file", required=True, type=existing_file_path, help="Video file path")
+    facebook_upload_video_parser.add_argument("--title", required=True, help="Video title")
+    facebook_upload_video_parser.add_argument("--desc", default="", help="Optional video description")
+    facebook_upload_video_parser.add_argument("--tags", default="", help="Comma-separated tags, such as tag1,tag2")
+    facebook_upload_video_parser.add_argument("--schedule", type=schedule_value, help=f"Schedule time in {schedule_help}")
+    facebook_upload_video_parser.add_argument("--thumbnail", type=existing_file_path, help="Optional thumbnail path")
+    facebook_upload_note_parser = facebook_actions.add_parser("upload-note", help="Upload one note to Facebook")
+    facebook_upload_note_parser.add_argument("--account", required=True, help="Facebook user-defined account_name")
+    facebook_upload_note_parser.add_argument(
+        "--images", required=True, nargs="+", type=existing_file_path, help="Image file paths"
+    )
+    facebook_upload_note_parser.add_argument("--title", required=True, help="Note title")
+    facebook_upload_note_parser.add_argument("--note", default="", help="Optional note content")
+    facebook_upload_note_parser.add_argument("--tags", default="", help="Comma-separated tags, such as tag1,tag2")
+    facebook_upload_note_parser.add_argument("--schedule", type=schedule_value, help=f"Schedule time in {schedule_help}")
+
+    scheduler_parser = platform_parsers.add_parser("scheduler", help="Scheduler operations")
+    scheduler_actions = scheduler_parser.add_subparsers(dest="action", required=True)
+    scheduler_actions.add_parser("run-due", help="Run due scheduled jobs")
     return parser
 
 
 async def dispatch(args: argparse.Namespace) -> int:
+    if args.platform == "scheduler" and args.action == "run-due":
+        try:
+            completed = await run_scheduled_jobs()
+        except CliOperationError:
+            raise
+        except Exception as exc:
+            raise CliOperationError(
+                category="schedule_error",
+                platform="scheduler",
+                action="run-due",
+                account_name="n/a",
+                retryable=True,
+                next_action="inspect scheduler logs and retry",
+                message=str(exc),
+            ) from exc
+        print(f"processed {completed} scheduled jobs")
+        return 0
+
+    if args.platform == "tiktok":
+        if args.action == "login":
+            try:
+                result = await login_tiktok_account(args.account, headless=args.headless)
+            except CliOperationError:
+                raise
+            except Exception as exc:
+                raise CliOperationError(
+                    category="auth_error",
+                    platform="tiktok",
+                    action="login",
+                    account_name=args.account,
+                    retryable=True,
+                    next_action=f"rerun sau tiktok login --account {args.account}",
+                    message=str(exc),
+                ) from exc
+            if not result.get("success", False):
+                raise CliOperationError(
+                    category="auth_error",
+                    platform="tiktok",
+                    action="login",
+                    account_name=args.account,
+                    retryable=True,
+                    next_action=f"rerun sau tiktok login --account {args.account}",
+                    message=result.get("message", "TikTok login failed"),
+                )
+            print(f"TikTok login flow completed: {result.get('account_file', '')}")
+            return 0
+
+        if args.action == "check":
+            try:
+                is_valid = await check_tiktok_account(args.account)
+            except CliOperationError:
+                raise
+            except Exception as exc:
+                raise CliOperationError(
+                    category="auth_error",
+                    platform="tiktok",
+                    action="check",
+                    account_name=args.account,
+                    retryable=True,
+                    next_action=f"rerun sau tiktok check --account {args.account}",
+                    message=str(exc),
+                ) from exc
+            print("valid" if is_valid else "invalid")
+            return 0 if is_valid else 1
+
+        if args.action == "upload-video":
+            request = TiktokVideoUploadRequest(
+                account_name=args.account,
+                video_file=args.file,
+                title=args.title,
+                description=args.desc,
+                tags=parse_tags(args.tags),
+                publish_date=args.schedule or 0,
+                thumbnail_file=args.thumbnail,
+                debug=args.debug,
+                headless=args.headless,
+            )
+            try:
+                await upload_tiktok_video(request)
+            except CliOperationError:
+                raise
+            except Exception as exc:
+                raise CliOperationError(
+                    category="publish_error",
+                    platform="tiktok",
+                    action="upload-video",
+                    account_name=request.account_name,
+                    retryable=True,
+                    next_action=f"rerun sau tiktok upload-video --account {request.account_name}",
+                    message=str(exc),
+                ) from exc
+            print(f"TikTok video upload submitted: {request.video_file}")
+            return 0
+
+        raise CliOperationError(
+            category="capability_error",
+            platform="tiktok",
+            action=args.action,
+            account_name=getattr(args, "account", "unknown"),
+            retryable=False,
+            next_action="choose one of: login, check, upload-video",
+            message=f"Unsupported TikTok action: {args.action}",
+        )
+
+    if args.platform == "instagram":
+        if args.action == "login":
+            try:
+                result = await login_instagram_account(args.account)
+            except CliOperationError:
+                raise
+            except Exception as exc:
+                raise CliOperationError(
+                    category="auth_error",
+                    platform="instagram",
+                    action="login",
+                    account_name=args.account,
+                    retryable=True,
+                    next_action=f"rerun sau instagram login --account {args.account}",
+                    message=str(exc),
+                ) from exc
+            if not result.get("success", False):
+                raise CliOperationError(
+                    category="auth_error",
+                    platform="instagram",
+                    action="login",
+                    account_name=args.account,
+                    retryable=True,
+                    next_action=f"rerun sau instagram login --account {args.account}",
+                    message=result.get("message", "Instagram login failed"),
+                )
+            print(f"Instagram login flow completed: {result.get('account_file', '')}")
+            return 0
+
+        if args.action == "check":
+            try:
+                is_valid = await check_instagram_account(args.account)
+            except CliOperationError:
+                raise
+            except Exception as exc:
+                raise CliOperationError(
+                    category="auth_error",
+                    platform="instagram",
+                    action="check",
+                    account_name=args.account,
+                    retryable=True,
+                    next_action=f"rerun sau instagram check --account {args.account}",
+                    message=str(exc),
+                ) from exc
+            print("valid" if is_valid else "invalid")
+            return 0 if is_valid else 1
+
+        if args.action == "upload-video":
+            request = InstagramVideoUploadRequest(
+                account_name=args.account,
+                video_file=args.file,
+                title=args.title,
+                description=args.desc,
+                tags=parse_tags(args.tags),
+                publish_date=args.schedule or 0,
+            )
+            if isinstance(request.publish_date, datetime):
+                scheduled = enqueue_scheduled_job(
+                    db_path=resolve_scheduler_db_path(),
+                    platform="instagram",
+                    account_name=request.account_name,
+                    action="upload-video",
+                    payload={
+                        "video_file": str(request.video_file),
+                        "title": request.title,
+                        "description": request.description,
+                        "tags": request.tags,
+                    },
+                    raw_schedule=request.publish_date,
+                )
+                print(
+                    "instagram upload-video scheduled: "
+                    f"account={request.account_name} "
+                    f"at {_format_schedule_for_cli(scheduled['scheduled_local'])} {scheduled['scheduled_timezone']}"
+                )
+                return 0
+            try:
+                await upload_instagram_video(request)
+            except CliOperationError:
+                raise
+            except Exception as exc:
+                raise CliOperationError(
+                    category="publish_error",
+                    platform="instagram",
+                    action="upload-video",
+                    account_name=request.account_name,
+                    retryable=True,
+                    next_action=f"rerun sau instagram upload-video --account {request.account_name}",
+                    message=str(exc),
+                ) from exc
+            print(f"Instagram video upload submitted: {request.video_file}")
+            return 0
+
+        if args.action == "upload-note":
+            request = InstagramNoteUploadRequest(
+                account_name=args.account,
+                image_files=parse_image_files(args.images),
+                title=args.title,
+                note=args.note,
+                tags=parse_tags(args.tags),
+                publish_date=args.schedule or 0,
+            )
+            if isinstance(request.publish_date, datetime):
+                scheduled = enqueue_scheduled_job(
+                    db_path=resolve_scheduler_db_path(),
+                    platform="instagram",
+                    account_name=request.account_name,
+                    action="upload-note",
+                    payload={
+                        "image_files": [str(path) for path in request.image_files],
+                        "title": request.title,
+                        "note": request.note,
+                        "tags": request.tags,
+                    },
+                    raw_schedule=request.publish_date,
+                )
+                print(
+                    "instagram upload-note scheduled: "
+                    f"account={request.account_name} "
+                    f"at {_format_schedule_for_cli(scheduled['scheduled_local'])} {scheduled['scheduled_timezone']}"
+                )
+                return 0
+            try:
+                await upload_instagram_note(request)
+            except CliOperationError:
+                raise
+            except Exception as exc:
+                raise CliOperationError(
+                    category="publish_error",
+                    platform="instagram",
+                    action="upload-note",
+                    account_name=request.account_name,
+                    retryable=True,
+                    next_action=f"rerun sau instagram upload-note --account {request.account_name}",
+                    message=str(exc),
+                ) from exc
+            print(f"Instagram note upload submitted: {len(request.image_files)} images")
+            return 0
+
+        raise CliOperationError(
+            category="capability_error",
+            platform="instagram",
+            action=args.action,
+            account_name=getattr(args, "account", "unknown"),
+            retryable=False,
+            next_action="choose one of: login, check, upload-video, upload-note",
+            message=f"Unsupported Instagram action: {args.action}",
+        )
+
+    if args.platform == "facebook":
+        if args.action == "login":
+            try:
+                result = await login_facebook_account(
+                    FacebookLoginRequest(account_name=args.account, page_id=args.page_id)
+                )
+            except CliOperationError:
+                raise
+            except Exception as exc:
+                raise CliOperationError(
+                    category="auth_error",
+                    platform="facebook",
+                    action="login",
+                    account_name=args.account,
+                    retryable=True,
+                    next_action=f"rerun sau facebook login --account {args.account}",
+                    message=str(exc),
+                ) from exc
+            if not result.get("success", False):
+                raise CliOperationError(
+                    category="auth_error",
+                    platform="facebook",
+                    action="login",
+                    account_name=args.account,
+                    retryable=True,
+                    next_action=f"rerun sau facebook login --account {args.account}",
+                    message=result.get("message", "Facebook login failed"),
+                )
+            print(f"Facebook login flow completed: {result.get('account_file', '')}")
+            return 0
+
+        if args.action == "check":
+            try:
+                is_valid = await check_facebook_account(args.account)
+            except CliOperationError:
+                raise
+            except Exception as exc:
+                raise CliOperationError(
+                    category="auth_error",
+                    platform="facebook",
+                    action="check",
+                    account_name=args.account,
+                    retryable=True,
+                    next_action=f"rerun sau facebook check --account {args.account}",
+                    message=str(exc),
+                ) from exc
+            print("valid" if is_valid else "invalid")
+            return 0 if is_valid else 1
+
+        if args.action == "upload-video":
+            request = FacebookVideoUploadRequest(
+                account_name=args.account,
+                video_file=args.file,
+                title=args.title,
+                description=args.desc,
+                tags=parse_tags(args.tags),
+                publish_date=args.schedule or 0,
+                thumbnail_file=args.thumbnail,
+            )
+            if isinstance(request.publish_date, datetime):
+                from uploader.facebook_uploader.main import should_use_facebook_native_schedule
+
+                if not should_use_facebook_native_schedule(request):
+                    scheduled = enqueue_scheduled_job(
+                        db_path=resolve_scheduler_db_path(),
+                        platform="facebook",
+                        account_name=request.account_name,
+                        action="upload-video",
+                        payload={
+                            "video_file": str(request.video_file),
+                            "title": request.title,
+                            "description": request.description,
+                            "tags": request.tags,
+                            "thumbnail_file": str(request.thumbnail_file) if request.thumbnail_file else None,
+                        },
+                        raw_schedule=request.publish_date,
+                    )
+                    print(
+                        "facebook upload-video scheduled: "
+                        f"account={request.account_name} "
+                        f"at {_format_schedule_for_cli(scheduled['scheduled_local'])} {scheduled['scheduled_timezone']}"
+                    )
+                    return 0
+            try:
+                await upload_facebook_video(request)
+            except CliOperationError:
+                raise
+            except Exception as exc:
+                raise CliOperationError(
+                    category="publish_error",
+                    platform="facebook",
+                    action="upload-video",
+                    account_name=request.account_name,
+                    retryable=True,
+                    next_action=f"rerun sau facebook upload-video --account {request.account_name}",
+                    message=str(exc),
+                ) from exc
+            print(f"Facebook video upload submitted: {request.video_file}")
+            return 0
+
+        if args.action == "upload-note":
+            request = FacebookNoteUploadRequest(
+                account_name=args.account,
+                image_files=parse_image_files(args.images),
+                title=args.title,
+                note=args.note,
+                tags=parse_tags(args.tags),
+                publish_date=args.schedule or 0,
+            )
+            if isinstance(request.publish_date, datetime):
+                from uploader.facebook_uploader.main import should_use_facebook_native_schedule
+
+                if not should_use_facebook_native_schedule(request):
+                    scheduled = enqueue_scheduled_job(
+                        db_path=resolve_scheduler_db_path(),
+                        platform="facebook",
+                        account_name=request.account_name,
+                        action="upload-note",
+                        payload={
+                            "image_files": [str(path) for path in request.image_files],
+                            "title": request.title,
+                            "note": request.note,
+                            "tags": request.tags,
+                        },
+                        raw_schedule=request.publish_date,
+                    )
+                    print(
+                        "facebook upload-note scheduled: "
+                        f"account={request.account_name} "
+                        f"at {_format_schedule_for_cli(scheduled['scheduled_local'])} {scheduled['scheduled_timezone']}"
+                    )
+                    return 0
+            try:
+                await upload_facebook_note(request)
+            except CliOperationError:
+                raise
+            except Exception as exc:
+                raise CliOperationError(
+                    category="publish_error",
+                    platform="facebook",
+                    action="upload-note",
+                    account_name=request.account_name,
+                    retryable=True,
+                    next_action=f"rerun sau facebook upload-note --account {request.account_name}",
+                    message=str(exc),
+                ) from exc
+            print(f"Facebook note upload submitted: {len(request.image_files)} images")
+            return 0
+
+        raise CliOperationError(
+            category="capability_error",
+            platform="facebook",
+            action=args.action,
+            account_name=getattr(args, "account", "unknown"),
+            retryable=False,
+            next_action="choose one of: login, check, upload-video, upload-note",
+            message=f"Unsupported Facebook action: {args.action}",
+        )
+
     if args.platform == "douyin":
         if args.action == "login":
             result = await login_douyin_account(args.account, headless=args.headless)
@@ -736,8 +1646,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(list(argv) if argv is not None else None)
     try:
         return asyncio.run(dispatch(args))
-    except Exception as exc:
+    except CliOperationError as exc:
         print(str(exc), file=sys.stderr)
+        return 1
+    except Exception as exc:
+        print(
+            "publish_error: platform=unknown action=unknown account=unknown "
+            f"not_retryable - {exc}. Next: inspect traceback and fix the implementation",
+            file=sys.stderr,
+        )
         return 1
 
 

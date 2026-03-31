@@ -1,0 +1,167 @@
+import asyncio
+import sqlite3
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
+
+from uploader.publish_scheduler.runner import run_due_jobs
+from uploader.publish_scheduler.store import claim_due_jobs, create_job, initialize_db
+
+
+class PublishSchedulerStoreTests(unittest.TestCase):
+    def test_initialize_db_creates_scheduled_jobs_table(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            db_path = Path(tmp_dir) / "scheduler.sqlite3"
+            initialize_db(db_path)
+            with sqlite3.connect(db_path) as conn:
+                row = conn.execute(
+                    "select name from sqlite_master where type='table' and name='scheduled_jobs'"
+                ).fetchone()
+        self.assertEqual(row, ("scheduled_jobs",))
+
+    def test_claim_due_jobs_transitions_pending_to_running(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            db_path = Path(tmp_dir) / "scheduler.sqlite3"
+            initialize_db(db_path)
+            due_job_id = create_job(
+                db_path,
+                {
+                    "platform": "instagram",
+                    "account_name": "brand",
+                    "action": "upload-note",
+                    "payload_json": "{\"note\": \"launch\"}",
+                    "scheduled_local": "2026-03-25T20:00:00",
+                    "scheduled_timezone": "Asia/Shanghai",
+                    "scheduled_utc": "2026-03-25T12:00:00+00:00",
+                },
+            )
+            create_job(
+                db_path,
+                {
+                    "platform": "instagram",
+                    "account_name": "brand",
+                    "action": "upload-note",
+                    "payload_json": "{\"note\": \"future\"}",
+                    "scheduled_local": "2026-03-27T20:00:00",
+                    "scheduled_timezone": "Asia/Shanghai",
+                    "scheduled_utc": "2026-03-27T12:00:00+00:00",
+                },
+            )
+
+            claimed = claim_due_jobs(
+                db_path,
+                now_iso="2026-03-26T00:00:00+00:00",
+                limit=10,
+            )
+
+            self.assertEqual(len(claimed), 1)
+            self.assertEqual(claimed[0]["id"], due_job_id)
+            with sqlite3.connect(db_path) as conn:
+                status = conn.execute(
+                    "select status from scheduled_jobs where id = ?",
+                    (due_job_id,),
+                ).fetchone()
+            self.assertEqual(status, ("running",))
+
+    def test_create_job_persists_schedule_fields(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            db_path = Path(tmp_dir) / "scheduler.sqlite3"
+            initialize_db(db_path)
+            job_id = create_job(
+                db_path,
+                {
+                    "platform": "facebook",
+                    "account_name": "brand",
+                    "action": "upload-video",
+                    "payload_json": "{\"title\": \"launch\"}",
+                    "scheduled_local": "2026-03-30T20:00:00",
+                    "scheduled_timezone": "Asia/Shanghai",
+                    "scheduled_utc": "2026-03-30T12:00:00+00:00",
+                },
+            )
+
+            with sqlite3.connect(db_path) as conn:
+                row = conn.execute(
+                    """
+                    select scheduled_local, scheduled_timezone, scheduled_utc
+                    from scheduled_jobs
+                    where id = ?
+                    """,
+                    (job_id,),
+                ).fetchone()
+            self.assertEqual(
+                row,
+                ("2026-03-30T20:00:00", "Asia/Shanghai", "2026-03-30T12:00:00+00:00"),
+            )
+
+    def test_run_due_jobs_marks_job_succeeded_after_successful_dispatch(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            db_path = Path(tmp_dir) / "scheduler.sqlite3"
+            initialize_db(db_path)
+            job_id = create_job(
+                db_path,
+                {
+                    "platform": "instagram",
+                    "account_name": "brand",
+                    "action": "upload-note",
+                    "payload_json": "{\"title\": \"launch\"}",
+                    "scheduled_local": "2026-03-25T20:00:00",
+                    "scheduled_timezone": "Asia/Shanghai",
+                    "scheduled_utc": "2026-03-25T12:00:00+00:00",
+                },
+            )
+
+            with patch(
+                "uploader.publish_scheduler.runner.dispatch_scheduled_job",
+                new=AsyncMock(return_value=None),
+            ) as mock_dispatch:
+                completed = asyncio.run(
+                    run_due_jobs(db_path, now=datetime(2026, 3, 26, tzinfo=timezone.utc))
+                )
+
+            self.assertEqual(completed, 1)
+            mock_dispatch.assert_awaited_once()
+            with sqlite3.connect(db_path) as conn:
+                row = conn.execute(
+                    "select status, attempts, last_error from scheduled_jobs where id = ?",
+                    (job_id,),
+                ).fetchone()
+            self.assertEqual(row, ("succeeded", 1, None))
+
+    def test_run_due_jobs_marks_job_failed_after_dispatch_exception(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            db_path = Path(tmp_dir) / "scheduler.sqlite3"
+            initialize_db(db_path)
+            job_id = create_job(
+                db_path,
+                {
+                    "platform": "facebook",
+                    "account_name": "brand",
+                    "action": "upload-video",
+                    "payload_json": "{\"title\": \"launch\"}",
+                    "scheduled_local": "2026-03-25T20:00:00",
+                    "scheduled_timezone": "Asia/Shanghai",
+                    "scheduled_utc": "2026-03-25T12:00:00+00:00",
+                },
+            )
+
+            with patch(
+                "uploader.publish_scheduler.runner.dispatch_scheduled_job",
+                new=AsyncMock(side_effect=RuntimeError("dispatch boom")),
+            ) as mock_dispatch:
+                completed = asyncio.run(
+                    run_due_jobs(db_path, now=datetime(2026, 3, 26, tzinfo=timezone.utc))
+                )
+
+            self.assertEqual(completed, 0)
+            mock_dispatch.assert_awaited_once()
+            with sqlite3.connect(db_path) as conn:
+                row = conn.execute(
+                    "select status, attempts, last_error from scheduled_jobs where id = ?",
+                    (job_id,),
+                ).fetchone()
+            self.assertEqual(row[0], "failed")
+            self.assertEqual(row[1], 1)
+            self.assertEqual(row[2], "dispatch boom")
