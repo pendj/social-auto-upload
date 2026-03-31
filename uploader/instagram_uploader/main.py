@@ -24,13 +24,7 @@ from uploader.meta_api.runtime import (
     save_account_state,
     validate_instagram_account_state,
 )
-
-
-def _import_cli_error():
-    # Lazy import to avoid circular dependency with sau_cli dispatch wiring.
-    from sau_cli import CliOperationError
-
-    return CliOperationError
+from uploader.overseas_common import CliOperationError, resolve_account_file
 
 
 def _normalized_tags(tags: Iterable[str]) -> list[str]:
@@ -44,8 +38,9 @@ def _normalized_tags(tags: Iterable[str]) -> list[str]:
 
 def build_instagram_caption(title: str, body: str | None, tags: list[str] | None) -> str:
     parts: list[str] = []
-    if title:
-        parts.append(title.strip())
+    title_clean = title.strip()
+    if title_clean:
+        parts.append(title_clean)
     if body:
         body_clean = body.strip()
         if body_clean:
@@ -63,7 +58,6 @@ def validate_carousel_items(image_paths: list[Path]) -> list[Path]:
 
 
 def _raise_capability_error(*, action: str, account_name: str, message: str) -> None:
-    CliOperationError = _import_cli_error()
     raise CliOperationError(
         category="capability_error",
         platform="instagram",
@@ -76,7 +70,6 @@ def _raise_capability_error(*, action: str, account_name: str, message: str) -> 
 
 
 def _raise_schedule_error(*, action: str, account_name: str, message: str) -> None:
-    CliOperationError = _import_cli_error()
     raise CliOperationError(
         category="schedule_error",
         platform="instagram",
@@ -89,7 +82,6 @@ def _raise_schedule_error(*, action: str, account_name: str, message: str) -> No
 
 
 def _resolve_meta_app_credentials(*, platform: str, action: str, account_name: str) -> tuple[str, str]:
-    CliOperationError = _import_cli_error()
     app_id = META_APP_ID.strip()
     app_secret = META_APP_SECRET.strip()
     if not app_id or not app_secret:
@@ -121,13 +113,11 @@ def _is_meta_capability_issue(exc: Exception) -> bool:
 
 
 async def login_instagram_account(account_name: str) -> dict:
-    CliOperationError = _import_cli_error()
     app_id, app_secret = _resolve_meta_app_credentials(
         platform="instagram",
         action="login",
         account_name=account_name,
     )
-    from sau_cli import resolve_account_file  # lazy to avoid circular
 
     account_file = resolve_account_file("instagram", account_name)
     login_url = build_login_url(
@@ -188,9 +178,6 @@ async def login_instagram_account(account_name: str) -> dict:
 
 
 async def check_instagram_account(account_name: str) -> bool:
-    CliOperationError = _import_cli_error()
-    from sau_cli import resolve_account_file  # lazy import
-
     account_file = resolve_account_file("instagram", account_name)
     if not account_file.exists():
         return False
@@ -223,8 +210,6 @@ async def check_instagram_account(account_name: str) -> bool:
 
 
 def _load_instagram_account_state(account_name: str) -> dict:
-    from sau_cli import resolve_account_file  # lazy import
-
     account_file = resolve_account_file("instagram", account_name)
     payload = load_account_state(account_file)
     validate_instagram_account_state(payload)
@@ -240,7 +225,6 @@ def _load_instagram_account_state(account_name: str) -> dict:
 
 
 def _normalize_upload_prereq_error(action: str, account_name: str, exc: Exception) -> None:
-    CliOperationError = _import_cli_error()
     if isinstance(exc, CliOperationError):
         raise exc
 
@@ -257,7 +241,6 @@ def _normalize_upload_prereq_error(action: str, account_name: str, exc: Exceptio
 
 
 def _ensure_media_exists(account_name: str, action: str, media_files: list[Path]) -> None:
-    CliOperationError = _import_cli_error()
     for media_file in media_files:
         if not media_file.exists():
             raise CliOperationError(
