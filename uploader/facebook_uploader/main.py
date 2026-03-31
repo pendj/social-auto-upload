@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Iterable
+
+import requests
 
 from conf import (
     META_APP_ID,
@@ -13,10 +16,17 @@ from conf import (
     META_CALLBACK_URL,
 )
 from uploader.meta_api.auth import FACEBOOK_LOGIN_SCOPES, announce_login_url_and_try_open, build_login_url, wait_for_auth_code
-from uploader.meta_api.client import exchange_code_for_token, fetch_facebook_pages
+from uploader.meta_api.client import (
+    META_GRAPH_API_BASE,
+    exchange_code_for_token,
+    fetch_facebook_pages,
+    publish_facebook_photo,
+    publish_facebook_video,
+)
 from uploader.meta_api.runtime import (
     build_facebook_account_state,
     choose_facebook_page,
+    get_facebook_publish_target,
     load_account_state,
     save_account_state,
     validate_facebook_account_state,
@@ -104,7 +114,7 @@ def _raise_capability_error(*, action: str, account_name: str, message: str) -> 
         action=action,
         account_name=account_name,
         retryable=False,
-        next_action="wait for Meta media staging implementation",
+        next_action="check the request payload and Facebook Page permissions, then rerun the command",
         message=message,
     )
 
@@ -116,7 +126,7 @@ def _raise_schedule_error(*, action: str, account_name: str, message: str) -> No
         action=action,
         account_name=account_name,
         retryable=False,
-        next_action="rerun without --schedule or use scheduler fallback once available",
+        next_action="rerun without --schedule; the CLI scheduler manages delayed Facebook posts",
         message=message,
     )
 
@@ -254,47 +264,99 @@ def _ensure_media_exists(account_name: str, action: str, media_files: list[Path]
 
 
 def should_use_facebook_native_schedule(request) -> bool:
+    # Phase 2 policy is CLI-managed scheduling only.
     return False
 
 
-async def upload_facebook_video(request: FacebookVideoUploadRequest) -> Path:
+def _ensure_immediate_publish_only(action: str, account_name: str, publish_date: datetime | int) -> None:
+    if publish_date != 0:
+        _raise_schedule_error(
+            action=action,
+            account_name=account_name,
+            message="Facebook adapter only supports immediate publish_date=0.",
+        )
+
+
+def _build_file_url(media_file: Path) -> str:
+    return media_file.resolve().as_uri()
+
+
+def _publish_facebook_multi_photo_post(
+    *,
+    page_id: str,
+    page_access_token: str,
+    media_ids: list[str],
+    caption: str,
+) -> dict:
+    payload = {
+        f"attached_media[{index}]": json.dumps({"media_fbid": media_id}, separators=(",", ":"))
+        for index, media_id in enumerate(media_ids)
+    }
+    if caption:
+        payload["message"] = caption
+
+    response = requests.post(
+        f"{META_GRAPH_API_BASE}/{page_id}/feed",
+        data={**payload, "access_token": page_access_token},
+        timeout=30,
+    )
+    response.raise_for_status()
+    body = response.json()
+    if not isinstance(body, dict):
+        raise RuntimeError("facebook feed publish response must be a JSON object")
+    post_id = str(body.get("id") or "").strip()
+    if not post_id:
+        raise RuntimeError("facebook feed publish response missing required field 'id'")
+    return body
+
+
+def _stage_facebook_photo_uploads(
+    *,
+    page_id: str,
+    page_access_token: str,
+    payloads: list[dict],
+) -> list[str]:
+    media_ids: list[str] = []
+    for payload in payloads:
+        staged = publish_facebook_photo(
+            page_id=page_id,
+            page_access_token=page_access_token,
+            payload={"url": payload["url"], "published": False},
+        )
+        media_id = str(staged.get("id") or "").strip()
+        if not media_id:
+            raise RuntimeError("facebook staged photo publish response missing required field 'id'")
+        media_ids.append(media_id)
+    return media_ids
+
+
+async def upload_facebook_video(request: FacebookVideoUploadRequest) -> dict:
+    _ensure_immediate_publish_only("upload-video", request.account_name, request.publish_date)
+
     try:
-        _load_facebook_account_state(request.account_name)
+        payload = _load_facebook_account_state(request.account_name)
     except Exception as exc:
         _normalize_upload_prereq_error("upload-video", request.account_name, exc)
 
     _ensure_media_exists(request.account_name, "upload-video", [request.video_file])
 
-    if request.publish_date:
-        if should_use_facebook_native_schedule(request):
-            _raise_capability_error(
-                action="upload-video",
-                account_name=request.account_name,
-                message="Facebook native scheduled video publishing is not implemented yet.",
-            )
-        _raise_schedule_error(
-            action="upload-video",
-            account_name=request.account_name,
-            message="Facebook scheduling is only supported for video requests with native scheduling.",
-        )
-
-    _raise_capability_error(
-        action="upload-video",
-        account_name=request.account_name,
-        message="Facebook video upload from local files is not implemented.",
+    page_id, page_access_token = get_facebook_publish_target(payload)
+    description = build_facebook_caption(request.title, request.description, request.tags)
+    video_payload = {"file_url": _build_file_url(request.video_file)}
+    if description:
+        video_payload["description"] = description
+    return publish_facebook_video(
+        page_id=page_id,
+        page_access_token=page_access_token,
+        payload=video_payload,
     )
 
 
-async def upload_facebook_note(request: FacebookNoteUploadRequest) -> Path:
-    if request.publish_date:
-        _raise_schedule_error(
-            action="upload-note",
-            account_name=request.account_name,
-            message="Facebook scheduling is not supported for note uploads.",
-        )
+async def upload_facebook_note(request: FacebookNoteUploadRequest) -> dict:
+    _ensure_immediate_publish_only("upload-note", request.account_name, request.publish_date)
 
     try:
-        _load_facebook_account_state(request.account_name)
+        payload = _load_facebook_account_state(request.account_name)
     except Exception as exc:
         _normalize_upload_prereq_error("upload-note", request.account_name, exc)
 
@@ -306,8 +368,26 @@ async def upload_facebook_note(request: FacebookNoteUploadRequest) -> Path:
         )
 
     _ensure_media_exists(request.account_name, "upload-note", request.image_files)
-    _raise_capability_error(
-        action="upload-note",
-        account_name=request.account_name,
-        message="Facebook photo upload from local files is not implemented.",
+    page_id, page_access_token = get_facebook_publish_target(payload)
+    photo_payloads = build_facebook_photo_payloads(
+        request,
+        image_urls=[_build_file_url(image_file) for image_file in request.image_files],
+    )
+    if len(photo_payloads) == 1:
+        return publish_facebook_photo(
+            page_id=page_id,
+            page_access_token=page_access_token,
+            payload=photo_payloads[0],
+        )
+
+    media_ids = _stage_facebook_photo_uploads(
+        page_id=page_id,
+        page_access_token=page_access_token,
+        payloads=photo_payloads,
+    )
+    return _publish_facebook_multi_photo_post(
+        page_id=page_id,
+        page_access_token=page_access_token,
+        media_ids=media_ids,
+        caption=build_facebook_caption(request.title, request.note, request.tags),
     )
