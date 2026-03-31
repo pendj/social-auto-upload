@@ -84,7 +84,7 @@ def build_facebook_account_state(
     expires_at: str | None = None,
     expires_in: int | str | None = None,
     granted_scopes: list[str] | None = None,
-    publish_mode: str = "managed",
+    publish_mode: str = "native_or_managed",
 ) -> dict:
     return {
         "platform": "facebook",

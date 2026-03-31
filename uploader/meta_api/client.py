@@ -107,7 +107,7 @@ def publish_facebook_photo(page_id: str, page_access_token: str, payload: dict) 
     response.raise_for_status()
     body = _expect_dict_payload(response.json(), context="facebook photo publish response")
     if not body.get("post_id") and not body.get("id"):
-        raise RuntimeError("facebook photo publish response missing required field 'post_id'")
+        raise RuntimeError("facebook photo publish response missing required field 'post_id' or 'id'")
     return body
 
 

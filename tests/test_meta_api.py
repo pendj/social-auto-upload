@@ -134,6 +134,17 @@ class MetaRuntimeTests(unittest.TestCase):
 
         self.assertEqual(target, ("123", "page-tok"))
 
+    def test_get_facebook_publish_target_requires_page_access_token(self):
+        with self.assertRaisesRegex(RuntimeError, "missing page_access_token target"):
+            get_facebook_publish_target(
+                {
+                    "platform": "facebook",
+                    "account_name": "brand",
+                    "user_access_token": "user-tok",
+                    "page_id": "123",
+                }
+            )
+
 
 class MetaAuthTests(unittest.TestCase):
     def test_build_login_url_contains_client_id_redirect_uri_and_state(self):
@@ -250,6 +261,19 @@ class MetaClientTests(unittest.TestCase):
         )
 
     @patch("uploader.meta_api.client.requests.post")
+    def test_create_instagram_media_container_requires_id_in_response(self, mock_post):
+        response = MagicMock()
+        response.json.return_value = {}
+        mock_post.return_value = response
+
+        with self.assertRaisesRegex(RuntimeError, "missing required field 'id'"):
+            create_instagram_media_container(
+                instagram_user_id="1784",
+                access_token="tok",
+                payload={"image_url": "https://cdn/a.jpg"},
+            )
+
+    @patch("uploader.meta_api.client.requests.post")
     def test_publish_instagram_media_posts_to_media_publish_endpoint(self, mock_post):
         response = MagicMock()
         response.json.return_value = {"id": "1790"}
@@ -309,6 +333,19 @@ class MetaClientTests(unittest.TestCase):
         )
 
     @patch("uploader.meta_api.client.requests.post")
+    def test_publish_facebook_photo_requires_post_id_or_id_in_response(self, mock_post):
+        response = MagicMock()
+        response.json.return_value = {}
+        mock_post.return_value = response
+
+        with self.assertRaisesRegex(RuntimeError, "missing required field 'post_id' or 'id'"):
+            publish_facebook_photo(
+                page_id="123",
+                page_access_token="tok",
+                payload={"url": "https://cdn/a.jpg"},
+            )
+
+    @patch("uploader.meta_api.client.requests.post")
     def test_publish_facebook_video_posts_to_page_videos(self, mock_post):
         response = MagicMock()
         response.json.return_value = {"id": "789"}
@@ -330,6 +367,19 @@ class MetaClientTests(unittest.TestCase):
                 "access_token": "tok",
             },
         )
+
+    @patch("uploader.meta_api.client.requests.post")
+    def test_publish_facebook_video_requires_id_in_response(self, mock_post):
+        response = MagicMock()
+        response.json.return_value = {}
+        mock_post.return_value = response
+
+        with self.assertRaisesRegex(RuntimeError, "missing required field 'id'"):
+            publish_facebook_video(
+                page_id="123",
+                page_access_token="tok",
+                payload={"file_url": "https://cdn/a.mp4"},
+            )
 
 
 if __name__ == "__main__":
