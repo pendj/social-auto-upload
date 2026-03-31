@@ -247,29 +247,49 @@ async def run_scheduled_jobs() -> int:
     return 0
 
 
+def _tiktok_login_guidance(account_name: str) -> str:
+    return f"Run sau tiktok login --account {account_name} first"
+
+
+def _tiktok_login_failure_result(account_name: str, account_file: Path) -> dict:
+    return {
+        "success": False,
+        "message": f"TikTok cookie is missing or expired. {_tiktok_login_guidance(account_name)}",
+        "account_file": str(account_file),
+    }
+
+
+def _tiktok_auth_error(*, action: str, account_name: str, message: str) -> CliOperationError:
+    return CliOperationError(
+        category="auth_error",
+        platform="tiktok",
+        action=action,
+        account_name=account_name,
+        retryable=True,
+        next_action=_tiktok_login_guidance(account_name),
+        message=message,
+    )
+
+
 async def login_tiktok_account(account_name: str, headless: bool = True) -> dict:
     from uploader.tk_uploader.main_chrome import tiktok_setup as adapter_tiktok_setup
 
     account_file = resolve_account_file("tiktok", account_name)
     try:
         is_ready = await adapter_tiktok_setup(str(account_file), handle=True, headless=headless)
-    except Exception as exc:
-        raise CliOperationError(
-            category="auth_error",
-            platform="tiktok",
-            action="login",
-            account_name=account_name,
-            retryable=True,
-            next_action=f"rerun sau tiktok login --account {account_name}",
-            message=f"TikTok login failed: {exc}",
-        ) from exc
+    except Exception:
+        return _tiktok_login_failure_result(account_name, account_file)
 
     if not is_ready:
-        return {
-            "success": False,
-            "message": f"TikTok cookie is missing or expired: {account_file}. Run `sau tiktok login --account {account_name}` first.",
-            "account_file": str(account_file),
-        }
+        return _tiktok_login_failure_result(account_name, account_file)
+
+    try:
+        is_valid = await check_tiktok_account(account_name)
+    except Exception:
+        return _tiktok_login_failure_result(account_name, account_file)
+
+    if not is_valid:
+        return _tiktok_login_failure_result(account_name, account_file)
 
     return {
         "success": True,
@@ -294,25 +314,17 @@ async def upload_tiktok_video(request: TiktokVideoUploadRequest) -> Path:
     try:
         is_ready = await adapter_tiktok_setup(str(account_file), handle=False, headless=request.headless)
     except Exception as exc:
-        raise CliOperationError(
-            category="auth_error",
-            platform="tiktok",
+        raise _tiktok_auth_error(
             action="upload-video",
             account_name=request.account_name,
-            retryable=True,
-            next_action=f"Run `sau tiktok login --account {request.account_name}` first",
             message="TikTok cookie validation failed",
         ) from exc
 
     if not is_ready:
-        raise CliOperationError(
-            category="auth_error",
-            platform="tiktok",
+        raise _tiktok_auth_error(
             action="upload-video",
             account_name=request.account_name,
-            retryable=True,
-            next_action=f"Run `sau tiktok login --account {request.account_name}` first",
-            message=f"TikTok cookie is missing or expired: {account_file}",
+            message="TikTok cookie is missing or expired",
         )
 
     try:

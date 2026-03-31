@@ -1,5 +1,7 @@
 import asyncio
+import sys
 import tempfile
+import types
 import unittest
 from argparse import Namespace
 from pathlib import Path
@@ -200,6 +202,19 @@ class OverseasCliDispatchTests(unittest.TestCase):
 
 
 class TiktokCliTests(unittest.TestCase):
+    def _build_tiktok_request(self) -> sau_cli.TiktokVideoUploadRequest:
+        return sau_cli.TiktokVideoUploadRequest(
+            account_name="brand",
+            video_file=Path("demo.mp4"),
+            title="Launch",
+            description="desc",
+            tags=["a", "b"],
+            publish_date=0,
+            thumbnail_file=None,
+            debug=False,
+            headless=True,
+        )
+
     def test_tiktok_upload_video_accepts_schedule(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             video_path = Path(tmp_dir) / "demo.mp4"
@@ -220,3 +235,61 @@ class TiktokCliTests(unittest.TestCase):
                 ]
             )
         self.assertIsNotNone(args.schedule)
+
+    def test_login_tiktok_account_requires_valid_cookie_after_interactive_setup(self):
+        fake_account_file = Path("/tmp/tiktok_brand.json")
+        fake_module = types.ModuleType("uploader.tk_uploader.main_chrome")
+        fake_module.tiktok_setup = AsyncMock(return_value=True)
+
+        with patch.dict(sys.modules, {"uploader.tk_uploader.main_chrome": fake_module}):
+            with patch("sau_cli.resolve_account_file", return_value=fake_account_file):
+                with patch("sau_cli.check_tiktok_account", new=AsyncMock(return_value=False)) as mock_check:
+                    result = asyncio.run(sau_cli.login_tiktok_account("brand", headless=False))
+
+        self.assertFalse(result["success"])
+        self.assertEqual(
+            result["message"],
+            "TikTok cookie is missing or expired. Run sau tiktok login --account brand first",
+        )
+        self.assertEqual(result["account_file"], str(fake_account_file))
+        mock_check.assert_awaited_once_with("brand")
+
+    def test_upload_tiktok_video_missing_cookie_raises_auth_error_with_login_guidance(self):
+        request = self._build_tiktok_request()
+        fake_account_file = Path("/tmp/tiktok_brand.json")
+        fake_module = types.ModuleType("uploader.tk_uploader.main_chrome")
+        fake_module.tiktok_setup = AsyncMock(return_value=False)
+        fake_module.TiktokVideo = object
+
+        with patch.dict(sys.modules, {"uploader.tk_uploader.main_chrome": fake_module}):
+            with patch("sau_cli.resolve_account_file", return_value=fake_account_file):
+                with self.assertRaises(sau_cli.CliOperationError) as ctx:
+                    asyncio.run(sau_cli.upload_tiktok_video(request))
+
+        error = ctx.exception
+        self.assertEqual(error.category, "auth_error")
+        self.assertEqual(error.platform, "tiktok")
+        self.assertEqual(error.action, "upload-video")
+        self.assertEqual(error.next_action, "Run sau tiktok login --account brand first")
+        self.assertEqual(error.message, "TikTok cookie is missing or expired")
+
+    def test_upload_tiktok_video_precheck_exception_is_normalized_to_auth_error(self):
+        request = self._build_tiktok_request()
+        fake_account_file = Path("/tmp/tiktok_brand.json")
+        fake_module = types.ModuleType("uploader.tk_uploader.main_chrome")
+        fake_module.tiktok_setup = AsyncMock(side_effect=RuntimeError("adapter boom"))
+        fake_module.TiktokVideo = object
+
+        with patch.dict(sys.modules, {"uploader.tk_uploader.main_chrome": fake_module}):
+            with patch("sau_cli.resolve_account_file", return_value=fake_account_file):
+                with self.assertRaises(sau_cli.CliOperationError) as ctx:
+                    asyncio.run(sau_cli.upload_tiktok_video(request))
+
+        error = ctx.exception
+        self.assertEqual(error.category, "auth_error")
+        self.assertEqual(error.platform, "tiktok")
+        self.assertEqual(error.action, "upload-video")
+        self.assertEqual(error.next_action, "Run sau tiktok login --account brand first")
+        self.assertEqual(error.message, "TikTok cookie validation failed")
+        self.assertNotIn("adapter boom", error.message)
+        self.assertNotIn("adapter boom", str(error))
