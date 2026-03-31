@@ -20,6 +20,38 @@ class OverseasCliParserTests(unittest.TestCase):
         self.assertEqual(args.action, "login")
         self.assertEqual(args.account, "brand")
 
+    def test_x_login_parser(self):
+        parser = sau_cli.build_parser()
+        args = parser.parse_args(["x", "login", "--account", "brand"])
+        self.assertEqual(args.platform, "x")
+        self.assertEqual(args.action, "login")
+
+    def test_x_post_text_parser(self):
+        parser = sau_cli.build_parser()
+        args = parser.parse_args(["x", "post-text", "--account", "brand", "--text", "hello"])
+        self.assertEqual(args.text, "hello")
+
+    def test_x_post_video_rejects_schedule_flag(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            video = Path(tmp_dir) / "clip.mp4"
+            video.write_bytes(b"video")
+            parser = sau_cli.build_parser()
+            with self.assertRaises(SystemExit):
+                parser.parse_args(
+                    [
+                        "x",
+                        "post-video",
+                        "--account",
+                        "brand",
+                        "--file",
+                        str(video),
+                        "--text",
+                        "launch",
+                        "--schedule",
+                        "2026-04-01 20:00",
+                    ]
+                )
+
     def test_instagram_upload_note_defaults(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             image_file = Path(tmp_dir) / "image.png"
@@ -131,6 +163,21 @@ class OverseasCliParserTests(unittest.TestCase):
 
 
 class OverseasCliDispatchTests(unittest.TestCase):
+    def test_dispatch_x_post_images_builds_request(self):
+        args = Namespace(
+            platform="x",
+            action="post-images",
+            account="brand",
+            images=[Path("a.jpg"), Path("b.jpg")],
+            text="launch",
+        )
+        with patch("sau_cli.post_x_images", new=AsyncMock()) as mock_post:
+            asyncio.run(sau_cli.dispatch(args))
+        request = mock_post.await_args.args[0]
+        self.assertEqual(request.account_name, "brand")
+        self.assertEqual(request.text, "launch")
+        self.assertEqual(request.image_files, [Path("a.jpg"), Path("b.jpg")])
+
     def test_dispatch_tiktok_upload_video_builds_request(self):
         args = Namespace(
             platform="tiktok",
@@ -401,6 +448,38 @@ class SchedulerCliIntegrationTests(unittest.TestCase):
             "instagram upload-note scheduled: account=brand at 2026-03-30 20:00 Asia/Shanghai"
         )
 
+    def test_dispatch_instagram_upload_video_with_schedule_enqueues_job(self):
+        args = Namespace(
+            platform="instagram",
+            action="upload-video",
+            account="brand",
+            file=Path("demo.mp4"),
+            title="Launch",
+            desc="copy",
+            tags="tag1,tag2",
+            schedule=datetime(2026, 3, 30, 20, 0, 0),
+        )
+
+        with patch(
+            "sau_cli.enqueue_scheduled_job",
+            return_value={
+                "job_id": 1,
+                "scheduled_local": "2026-03-30T20:00:00",
+                "scheduled_timezone": "Asia/Shanghai",
+                "scheduled_utc": "2026-03-30T12:00:00+00:00",
+            },
+        ) as mock_enqueue:
+            with patch("sau_cli.upload_instagram_video", new=AsyncMock()) as mock_upload:
+                with patch("builtins.print") as mock_print:
+                    code = asyncio.run(sau_cli.dispatch(args))
+
+        self.assertEqual(code, 0)
+        mock_enqueue.assert_called_once()
+        mock_upload.assert_not_awaited()
+        mock_print.assert_called_once_with(
+            "instagram upload-video scheduled: account=brand at 2026-03-30 20:00 Asia/Shanghai"
+        )
+
     def test_dispatch_facebook_upload_video_with_schedule_uses_managed_queue_when_native_disabled(self):
         args = Namespace(
             platform="facebook",
@@ -465,7 +544,7 @@ class SchedulerCliIntegrationTests(unittest.TestCase):
         mock_upload.assert_awaited_once()
         mock_print.assert_called_once_with("Facebook video upload submitted: demo.mp4")
 
-    def test_dispatch_facebook_upload_note_with_schedule_uses_native_when_enabled(self):
+    def test_dispatch_facebook_upload_note_with_schedule_enqueues_job(self):
         args = Namespace(
             platform="facebook",
             action="upload-note",
@@ -478,18 +557,24 @@ class SchedulerCliIntegrationTests(unittest.TestCase):
         )
 
         with patch(
-            "uploader.facebook_uploader.main.should_use_facebook_native_schedule",
-            return_value=True,
-        ):
-            with patch("sau_cli.enqueue_scheduled_job") as mock_enqueue:
-                with patch("sau_cli.upload_facebook_note", new=AsyncMock()) as mock_upload:
-                    with patch("builtins.print") as mock_print:
-                        code = asyncio.run(sau_cli.dispatch(args))
+            "sau_cli.enqueue_scheduled_job",
+            return_value={
+                "job_id": 1,
+                "scheduled_local": "2026-03-30T20:00:00",
+                "scheduled_timezone": "Asia/Shanghai",
+                "scheduled_utc": "2026-03-30T12:00:00+00:00",
+            },
+        ) as mock_enqueue:
+            with patch("sau_cli.upload_facebook_note", new=AsyncMock()) as mock_upload:
+                with patch("builtins.print") as mock_print:
+                    code = asyncio.run(sau_cli.dispatch(args))
 
         self.assertEqual(code, 0)
-        mock_enqueue.assert_not_called()
-        mock_upload.assert_awaited_once()
-        mock_print.assert_called_once_with("Facebook note upload submitted: 1 images")
+        mock_enqueue.assert_called_once()
+        mock_upload.assert_not_awaited()
+        mock_print.assert_called_once_with(
+            "facebook upload-note scheduled: account=brand at 2026-03-30 20:00 Asia/Shanghai"
+        )
 
     def test_enqueue_scheduled_job_rejects_past_schedule(self):
         db_path = Path("/tmp/publish_scheduler.sqlite3")
