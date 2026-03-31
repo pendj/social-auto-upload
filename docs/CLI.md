@@ -103,6 +103,11 @@ sau instagram upload-video --account <account_name> --file videos/demo.mp4 --tit
 sau instagram upload-note --account <account_name> --images videos/1.png videos/2.png --title "图文标题" --note "图文示例" --tags ig,图文
 ```
 
+说明：
+
+- 当前 Phase 1 已实现 `login` / `check` 与 `upload-*` 命令入口
+- Instagram 本地文件直发链路仍在补齐，立即发布最终仍依赖后续 Meta 媒体 staging/发布实现
+
 ## Facebook CLI 子命令（Phase 1）
 
 ```bash
@@ -111,6 +116,11 @@ sau facebook check --account brand
 sau facebook upload-video --account <account_name> --file videos/demo.mp4 --title "示例标题" --desc "示例简介" --tags fb,测试
 sau facebook upload-note --account <account_name> --images videos/1.png videos/2.png --title "图文标题" --note "图文示例" --tags fb,图文
 ```
+
+说明：
+
+- 当前 Phase 1 已实现 `login` / `check` 与 `upload-*` 命令入口
+- Facebook 本地文件直发链路仍在补齐，立即发布最终仍依赖后续 Meta 媒体 staging/发布实现
 
 ## Scheduler CLI 子命令
 
@@ -163,6 +173,7 @@ sau facebook upload-note --account <account_name> --images videos/1.png videos/2
 - TikTok 当前只支持视频上传，不支持图文上传
 - Instagram 为 Meta API 链路，账号需满足 Business/Creator
 - Facebook 为 Meta API 链路，目标为 Page
+- Instagram/Facebook 当前 `--schedule` 主要用于落库与调度入口，真正发布仍依赖后续 Meta 上传链路
 
 ## 运行时参数
 

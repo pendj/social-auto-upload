@@ -63,6 +63,11 @@ sau facebook check --account your_account
 sau scheduler run-due
 ```
 
+补充：
+
+- `sau scheduler run-due` 当前可用于验证 scheduler 入口是否可调用
+- 对 Instagram / Facebook 来说，它不等价于本地文件直发链路已经完整可用
+
 如果你在使用 skill，也建议同步看一下：
 
 - `skills/douyin-upload/SKILL.md`

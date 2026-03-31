@@ -165,12 +165,22 @@ sau instagram login --account brand
 sau instagram check --account brand
 ```
 
+补充：
+
+- 当前 Phase 1 优先保证 Meta 登录与账号校验
+- `sau instagram upload-video` / `sau instagram upload-note` 命令入口与 scheduler contract 已接入，但本地文件直发链路仍在补齐
+
 ### 13. Facebook 主线示例（Phase 1）
 
 ```bash
 sau facebook login --account brand --page-id 123456
 sau facebook check --account brand
 ```
+
+补充：
+
+- 当前 Phase 1 优先保证 Meta 登录与账号校验
+- `sau facebook upload-video` / `sau facebook upload-note` 命令入口与 scheduler contract 已接入，但本地文件直发链路仍在补齐
 
 ### 14. Scheduler 主线示例
 

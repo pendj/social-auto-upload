@@ -171,7 +171,8 @@ sau scheduler run-due
 - 后续运行会自动检查上游 release 并更新
 - Bilibili 登录建议由用户自己在本地真实终端里执行；如果终端二维码显示不完整，可以直接打开当前目录下的 `qrcode.png` 扫码
 - TikTok 当前 CLI 只支持视频上传，不支持图文上传
-- Instagram/Facebook 属于 Phase 1：走 Meta API 登录与账号校验，支持 upload-video / upload-note
+- Instagram/Facebook 属于 Phase 1：已接入 Meta API 登录、账号校验、CLI 命令入口与 scheduler contract
+- Instagram/Facebook 的本地文件直发链路仍在补齐；当前 `upload-video` / `upload-note` 更适合作为命令契约与调度入口
 - `sau scheduler run-due` 是 cron 友好的到期任务执行入口
 
 ### 方式 2：使用 examples
