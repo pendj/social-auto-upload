@@ -6,6 +6,10 @@
 - `kuaishou`
 - `xiaohongshu`
 - `bilibili`
+- `tiktok`
+- `instagram`
+- `facebook`
+- `scheduler`
 
 实现说明：
 
@@ -32,6 +36,10 @@ sau douyin --help
 sau kuaishou --help
 sau xiaohongshu --help
 sau bilibili --help
+sau tiktok --help
+sau instagram --help
+sau facebook --help
+sau scheduler --help
 ```
 
 ## 安装 patchright 浏览器
@@ -78,6 +86,38 @@ sau bilibili check --account <account_name>
 sau bilibili upload-video --account <account_name> --file videos/demo.mp4 --title "示例标题" --desc "示例简介" --tid 249 --tags 足球,测试
 ```
 
+## TikTok CLI 子命令
+
+```bash
+sau tiktok login --account <account_name>
+sau tiktok check --account <account_name>
+sau tiktok upload-video --account <account_name> --file videos/demo.mp4 --title "示例标题" --desc "示例简介" --tags tiktok,测试
+```
+
+## Instagram CLI 子命令（Phase 1）
+
+```bash
+sau instagram login --account brand
+sau instagram check --account brand
+sau instagram upload-video --account <account_name> --file videos/demo.mp4 --title "示例标题" --desc "示例简介" --tags ig,测试
+sau instagram upload-note --account <account_name> --images videos/1.png videos/2.png --title "图文标题" --note "图文示例" --tags ig,图文
+```
+
+## Facebook CLI 子命令（Phase 1）
+
+```bash
+sau facebook login --account brand --page-id 123456
+sau facebook check --account brand
+sau facebook upload-video --account <account_name> --file videos/demo.mp4 --title "示例标题" --desc "示例简介" --tags fb,测试
+sau facebook upload-note --account <account_name> --images videos/1.png videos/2.png --title "图文标题" --note "图文示例" --tags fb,图文
+```
+
+## Scheduler CLI 子命令
+
+```bash
+sau scheduler run-due
+```
+
 补充说明：
 
 - `creator` 之类的名字只是示例值，真正传的是用户自定义的 `account_name`
@@ -100,7 +140,7 @@ sau bilibili upload-video --account <account_name> --file videos/demo.mp4 --titl
 
 ## 定时发布
 
-抖音、快手、小红书的图文和视频上传，以及 Bilibili 的视频上传都支持 `--schedule`。只要传了 `--schedule`，CLI 就会自动切换到对应平台的定时发布策略；不传则默认立即发布。
+抖音、快手、小红书、Instagram、Facebook 的图文和视频上传，以及 Bilibili、TikTok 的视频上传都支持 `--schedule`。只要传了 `--schedule`，CLI 就会自动切换到对应平台的定时发布策略；不传则默认立即发布。
 
 ```bash
 sau douyin upload-video --account <account_name> --file videos/demo.mp4 --title "示例标题" --desc "示例简介" --schedule "2026-03-24 21:30"
@@ -110,7 +150,19 @@ sau kuaishou upload-note --account <account_name> --images videos/1.png videos/2
 sau xiaohongshu upload-video --account <account_name> --file videos/demo.mp4 --title "示例标题" --desc "示例简介" --schedule "2026-03-24 21:30"
 sau xiaohongshu upload-note --account <account_name> --images videos/1.png videos/2.png videos/3.png --title "图文标题" --note "图文示例" --schedule "2026-03-24 21:30"
 sau bilibili upload-video --account <account_name> --file videos/demo.mp4 --title "示例标题" --desc "示例简介" --tid 249 --schedule "2026-03-24 21:30"
+sau tiktok upload-video --account <account_name> --file videos/demo.mp4 --title "示例标题" --desc "示例简介" --schedule "2026-03-24 21:30"
+sau instagram upload-video --account <account_name> --file videos/demo.mp4 --title "示例标题" --desc "示例简介" --schedule "2026-03-24 21:30"
+sau instagram upload-note --account <account_name> --images videos/1.png videos/2.png --title "图文标题" --note "图文示例" --schedule "2026-03-24 21:30"
+sau facebook upload-video --account <account_name> --file videos/demo.mp4 --title "示例标题" --desc "示例简介" --schedule "2026-03-24 21:30"
+sau facebook upload-note --account <account_name> --images videos/1.png videos/2.png --title "图文标题" --note "图文示例" --schedule "2026-03-24 21:30"
 ```
+
+补充：
+
+- `sau scheduler run-due` 用于执行已到期任务，适合 cron 等定时器触发
+- TikTok 当前只支持视频上传，不支持图文上传
+- Instagram 为 Meta API 链路，账号需满足 Business/Creator
+- Facebook 为 Meta API 链路，目标为 Page
 
 ## 运行时参数
 

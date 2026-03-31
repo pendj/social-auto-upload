@@ -79,8 +79,22 @@ Windows 也可以直接手动复制并重命名。
 - `LOCAL_CHROME_PATH`
 - `LOCAL_CHROME_HEADLESS`
 - `DEBUG_MODE`
+- `META_APP_ID`
+- `META_APP_SECRET`
+- `META_CALLBACK_HOST`
+- `META_CALLBACK_PORT`
+- `META_CALLBACK_PATH`
+- `META_CALLBACK_URL`
 
 `XHS_SERVER` 目前只和小红书旧流程相关。
+
+Meta（Instagram / Facebook Phase 1）配置说明：
+
+- `META_APP_ID` / `META_APP_SECRET`：Meta App 凭据，可直接写在 `conf.py`，也可用同名环境变量覆盖
+- `META_CALLBACK_HOST` / `META_CALLBACK_PORT` / `META_CALLBACK_PATH`：本地 OAuth 回调监听地址
+- `META_CALLBACK_URL`：完整回调 URL，默认由上面三项拼接
+- Instagram 仅支持 Business/Creator 账号链路
+- Facebook 仅支持 Page 目标链路
 
 ### 6. 验证 CLI 是否可用
 
@@ -90,6 +104,10 @@ sau douyin --help
 sau kuaishou --help
 sau xiaohongshu --help
 sau bilibili --help
+sau tiktok --help
+sau instagram --help
+sau facebook --help
+sau scheduler --help
 ```
 
 如果命令找不到，优先确认：
@@ -130,6 +148,34 @@ sau xiaohongshu upload-note --account <account_name> --images videos/1.png video
 sau bilibili login --account <account_name>
 sau bilibili check --account <account_name>
 sau bilibili upload-video --account <account_name> --file videos/demo.mp4 --title "示例标题" --desc "示例简介" --tid 249
+```
+
+### 11. TikTok 主线示例
+
+```bash
+sau tiktok login --account <account_name>
+sau tiktok check --account <account_name>
+sau tiktok upload-video --account <account_name> --file videos/demo.mp4 --title "示例标题" --desc "示例简介"
+```
+
+### 12. Instagram 主线示例（Phase 1）
+
+```bash
+sau instagram login --account brand
+sau instagram check --account brand
+```
+
+### 13. Facebook 主线示例（Phase 1）
+
+```bash
+sau facebook login --account brand --page-id 123456
+sau facebook check --account brand
+```
+
+### 14. Scheduler 主线示例
+
+```bash
+sau scheduler run-due
 ```
 
 补充说明：
@@ -181,6 +227,10 @@ sau douyin --help
 sau kuaishou --help
 sau xiaohongshu --help
 sau bilibili --help
+sau tiktok --help
+sau instagram --help
+sau facebook --help
+sau scheduler --help
 ```
 
 6. 如果用户的目标是抖音或快手的登录、cookie 校验、视频上传、图文上传，优先走 CLI：
@@ -204,6 +254,22 @@ sau xiaohongshu upload-note
 sau bilibili login
 sau bilibili check
 sau bilibili upload-video
+
+sau tiktok login
+sau tiktok check
+sau tiktok upload-video
+
+sau instagram login
+sau instagram check
+sau instagram upload-video
+sau instagram upload-note
+
+sau facebook login
+sau facebook check
+sau facebook upload-video
+sau facebook upload-note
+
+sau scheduler run-due
 ```
 
 7. 如果用户明确在使用 skill 系统，再引导其阅读：

@@ -31,7 +31,9 @@
 | 快手 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | 浏览器自动化，CLI/Skill 初版已接入 |
 | 视频号 | ✅ | ✅ | ❌ | ✅ | ❌ | ❌ | 对应 `tencent_uploader` |
 | 百家号 | ✅ | ✅ | ❌ | ✅ | ❌ | ❌ | 浏览器自动化 |
-| TikTok | ✅ | ✅ | ❌ | ✅ | ❌ | ❌ | 当前示例走 Chrome 版实现 |
+| TikTok | ✅ | ✅ | ❌ | ✅ | ✅ | ❌ | 当前主线走 Chrome 版实现 |
+| Instagram | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | API-first，Business/Creator only |
+| Facebook Page | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | API-first，Page only |
 
 ### AI这么强，为什么还需要这个项目
 在你使用AI的能力，browser agent等等，每次都让 agent 重新解析网页、截图理解, 临场判断
@@ -118,7 +120,7 @@ Web 端相关代码仍然保留，但已经不是当前主线，不保证可直�
 
 ### 方式 1：使用 CLI
 
-当前抖音、快手、小红书、Bilibili 已经接入 CLI：
+当前抖音、快手、小红书、Bilibili、TikTok、Instagram、Facebook、scheduler 已接入 CLI：
 
 ```bash
 sau douyin login --account <account_name>
@@ -139,6 +141,22 @@ sau xiaohongshu upload-note --account <account_name> --images videos/1.png video
 sau bilibili login --account <account_name>
 sau bilibili check --account <account_name>
 sau bilibili upload-video --account <account_name> --file videos/demo.mp4 --title "示例标题" --desc "示例简介" --tid 249
+
+sau tiktok login --account <account_name>
+sau tiktok check --account <account_name>
+sau tiktok upload-video --account <account_name> --file videos/demo.mp4 --title "示例标题" --desc "示例简介"
+
+sau instagram login --account <account_name>
+sau instagram check --account <account_name>
+sau instagram upload-video --account <account_name> --file videos/demo.mp4 --title "示例标题" --desc "示例简介"
+sau instagram upload-note --account <account_name> --images videos/1.png videos/2.png --title "图文标题" --note "图文正文"
+
+sau facebook login --account <account_name> --page-id 123456
+sau facebook check --account <account_name>
+sau facebook upload-video --account <account_name> --file videos/demo.mp4 --title "示例标题" --desc "示例简介"
+sau facebook upload-note --account <account_name> --images videos/1.png videos/2.png --title "图文标题" --note "图文正文"
+
+sau scheduler run-due
 ```
 
 补充说明：
@@ -152,6 +170,9 @@ sau bilibili upload-video --account <account_name> --file videos/demo.mp4 --titl
 - 首次运行相关命令时，程序会自动下载 `biliup`
 - 后续运行会自动检查上游 release 并更新
 - Bilibili 登录建议由用户自己在本地真实终端里执行；如果终端二维码显示不完整，可以直接打开当前目录下的 `qrcode.png` 扫码
+- TikTok 当前 CLI 只支持视频上传，不支持图文上传
+- Instagram/Facebook 属于 Phase 1：走 Meta API 登录与账号校验，支持 upload-video / upload-note
+- `sau scheduler run-due` 是 cron 友好的到期任务执行入口
 
 ### 方式 2：使用 examples
 
