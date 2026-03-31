@@ -59,7 +59,7 @@ In scope:
 
 - Real media publishing for Instagram using the current `sau instagram ...` commands.
 - Real media publishing for Facebook Pages using the current `sau facebook ...` commands.
-- Native-or-managed scheduling decisions for Instagram and Facebook, with the CLI preserving a single `--schedule` contract.
+- Managed-scheduler-backed scheduling for Instagram and Facebook, with the CLI preserving a single `--schedule` contract.
 - New `sau x ...` commands for login, check, text posting, image posting, and video posting.
 - Browser session persistence for X in the same style as the other browser-driven platforms.
 - Adapter-level tests, CLI contract tests, scheduler tests, and documentation updates.
@@ -96,10 +96,7 @@ Required scheduling support:
 - immediate publish
 - scheduled publish
 
-Scheduling may choose:
-
-- native platform scheduling when the platform endpoint and content type support it reliably
-- the local managed scheduler fallback when native scheduling is missing or unsuitable
+Phase 2 standardizes Facebook scheduling on the local managed scheduler for every supported Facebook content type. Native Facebook scheduling is explicitly out of scope for this phase, even if some downstream endpoints expose a scheduling field.
 
 ### 2. Instagram Publisher
 
@@ -121,7 +118,7 @@ Required scheduling support:
 - immediate publish
 - scheduled publish
 
-As with Facebook, the implementation may use native scheduling where available and reliable, otherwise the local managed scheduler fallback.
+Phase 2 standardizes Instagram scheduling on the local managed scheduler for every supported Instagram content type. Native Instagram scheduling is explicitly out of scope for this phase.
 
 ### 3. X Publisher
 
@@ -166,7 +163,7 @@ sau facebook upload-note --account <account_name> --images a.jpg b.jpg --title "
 The behavioral change is in execution, not syntax:
 
 - immediate publish should actually publish
-- scheduled publish should either schedule natively or enqueue to the managed scheduler and later publish successfully
+- scheduled publish should enqueue to the managed scheduler and later publish successfully
 
 ### X
 
@@ -184,6 +181,12 @@ X intentionally does not reuse `upload-note`:
 
 - X is post/tweet-centric, not note-centric
 - a dedicated `post-*` vocabulary is clearer and avoids forcing X into an Instagram/Facebook naming model
+
+X content limits in this phase:
+
+- `post-text`: non-empty `--text` is required
+- `post-images`: 1 to 4 images, `--text` is optional and may be empty
+- `post-video`: exactly 1 video file, `--text` is optional and may be empty
 
 ### Parameter Conventions
 
@@ -238,7 +241,9 @@ Responsibilities:
 - register new `x` subcommands
 - keep the existing `instagram` / `facebook` CLI contracts stable
 - translate CLI args into typed request objects
-- choose immediate publish vs scheduled enqueue for supported platforms
+- own schedule policy selection for supported platforms
+- route immediate publish directly into adapters
+- route scheduled Instagram/Facebook requests into the managed scheduler
 - print stable human-readable success/failure messages
 
 `sau_cli.py` should not absorb more platform-specific publish logic than it already holds. The Phase 2 work should continue pushing platform behavior into adapter modules, not inlining new API/browser branches into the CLI dispatcher.
@@ -259,8 +264,12 @@ Responsibilities:
 
 - validate account state for publish eligibility
 - map `InstagramVideoUploadRequest` and `InstagramNoteUploadRequest` into Graph API flows
-- own the decision about native scheduling support for each Instagram content type
 - emit real publish results instead of capability placeholders
+
+Scheduling rule:
+
+- the adapter only owns immediate publish
+- if it receives a future `publish_date`, that is an invalid call path and should surface as `schedule_error`, because scheduling is handled above the adapter
 
 ### `uploader/facebook_uploader/`
 
@@ -268,8 +277,12 @@ Responsibilities:
 
 - validate Facebook Page account state
 - map note and video requests into Page photo/video publish flows
-- own native-vs-managed scheduling decisions for Facebook content
 - emit real publish results instead of capability placeholders
+
+Scheduling rule:
+
+- the adapter only owns immediate publish
+- if it receives a future `publish_date`, that is an invalid call path and should surface as `schedule_error`, because scheduling is handled above the adapter
 
 ### `uploader/publish_scheduler/`
 
@@ -336,7 +349,6 @@ Must continue to include:
 May be extended with:
 
 - page publish capability metadata
-- native scheduling support flags if useful for debugging
 
 ### X Account State
 
@@ -348,6 +360,12 @@ Should follow the browser-platform pattern:
 - refreshed on successful posting where session state changed
 
 The design does not require a structured JSON schema for X beyond what browser session persistence needs.
+
+`sau x check` must verify all of the following:
+
+- the storage-state file exists
+- the session can load X without hitting a login wall
+- the account can reach a compose surface suitable for posting
 
 ## Publish Data Model
 
@@ -381,11 +399,17 @@ The execution model is:
 
 1. CLI parses local schedule time.
 2. Existing timezone normalization and DST validation remain in force.
-3. The platform adapter decides whether a request can use native platform scheduling.
-4. If native scheduling is supported and reliable for that content type, the adapter publishes via native scheduling.
-5. Otherwise, the CLI enqueues a managed scheduler job that later dispatches to the same adapter with `publish_date=0`.
+3. CLI treats every scheduled Instagram/Facebook request as a managed scheduler job.
+4. The scheduler later dispatches back into the same adapter with `publish_date=0`.
 
-The managed scheduler remains the fallback path, not a second parallel source of truth for all jobs.
+Phase 2 scheduling matrix:
+
+- `instagram upload-video` -> managed scheduler
+- `instagram upload-note` -> managed scheduler
+- `facebook upload-video` -> managed scheduler
+- `facebook upload-note` -> managed scheduler
+
+The managed scheduler is the only scheduling path for Meta platforms in this phase.
 
 ### X
 
@@ -407,7 +431,7 @@ Required interpretation:
 - `auth_error`: invalid or expired session/token, login required, callback/token exchange failures
 - `capability_error`: account type or target cannot perform the requested operation
 - `publish_error`: media upload, platform submit, browser interaction, or final post-creation failure
-- `schedule_error`: invalid schedule request or native scheduling failure that should be surfaced as scheduling-specific
+- `schedule_error`: invalid schedule request or scheduler-path failure that should be surfaced as scheduling-specific
 
 Important rule:
 
@@ -449,6 +473,12 @@ Phase 1 X behavior should support:
 - plain text post
 - text with image attachments
 - text with one video attachment
+
+X content rules in this phase:
+
+- image posts allow 1 to 4 images
+- media posts may omit text
+- text-only posts require non-empty text
 
 The design does not require hashtags, mentions, threads, quoting, or polls as separate first-class CLI concepts. They can be embedded in `--text`.
 
