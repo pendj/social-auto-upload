@@ -304,7 +304,14 @@ async def check_tiktok_account(account_name: str) -> bool:
     account_file = resolve_account_file("tiktok", account_name)
     if not account_file.exists():
         return False
-    return await adapter_tiktok_setup(str(account_file), handle=False)
+    try:
+        return await adapter_tiktok_setup(str(account_file), handle=False)
+    except Exception as exc:
+        raise _tiktok_auth_error(
+            action="check",
+            account_name=account_name,
+            message="TikTok cookie validation failed",
+        ) from exc
 
 
 async def upload_tiktok_video(request: TiktokVideoUploadRequest) -> Path:
