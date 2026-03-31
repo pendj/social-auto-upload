@@ -328,113 +328,28 @@ async def upload_instagram_note(request: InstagramNoteUploadRequest) -> Path:
 
 
 async def login_facebook_account(request: FacebookLoginRequest) -> dict:
-    app_id, app_secret = _resolve_meta_app_credentials(
-        platform="facebook",
-        action="login",
-        account_name=request.account_name,
-    )
-    account_file = resolve_account_file("facebook", request.account_name)
-    login_url = build_login_url(
-        app_id=app_id,
-        redirect_uri=META_CALLBACK_URL,
-        scopes=FACEBOOK_LOGIN_SCOPES,
-        state=f"facebook:{request.account_name}",
-    )
-    announce_login_url_and_try_open(login_url)
+    # Lazy import avoids a sau_cli -> adapter -> sau_cli circular dependency.
+    from uploader.facebook_uploader.main import login_facebook_account as adapter_login_facebook_account
 
-    try:
-        code = wait_for_auth_code(
-            host=META_CALLBACK_HOST,
-            port=META_CALLBACK_PORT,
-            path=META_CALLBACK_PATH,
-        )
-        token_payload = exchange_code_for_token(
-            app_id=app_id,
-            app_secret=app_secret,
-            redirect_uri=META_CALLBACK_URL,
-            code=code,
-        )
-        user_access_token = str(token_payload.get("access_token") or "").strip()
-        if not user_access_token:
-            raise RuntimeError("meta token exchange response missing access_token")
-
-        pages = fetch_facebook_pages(user_access_token)
-        selected_page = choose_facebook_page(pages, page_id=request.page_id)
-        payload = build_facebook_account_state(
-            account_name=request.account_name,
-            user_access_token=user_access_token,
-            page_id=str(selected_page.get("id") or ""),
-            page_access_token=str(selected_page.get("access_token") or ""),
-            page_name=str(selected_page.get("name") or ""),
-            expires_in=token_payload.get("expires_in"),
-            granted_scopes=list(FACEBOOK_LOGIN_SCOPES),
-        )
-        validate_facebook_account_state(payload)
-        save_account_state(account_file, payload)
-    except CliOperationError:
-        raise
-    except Exception as exc:
-        category = "capability_error" if _is_meta_capability_issue(exc) else "auth_error"
-        raise CliOperationError(
-            category=category,
-            platform="facebook",
-            action="login",
-            account_name=request.account_name,
-            retryable=category == "auth_error",
-            next_action=f"rerun sau facebook login --account {request.account_name}",
-            message=str(exc),
-        ) from exc
-    return {
-        "success": True,
-        "message": "Facebook login completed",
-        "account_file": str(account_file),
-    }
+    return await adapter_login_facebook_account(request)
 
 
 async def check_facebook_account(account_name: str) -> bool:
-    account_file = resolve_account_file("facebook", account_name)
-    if not account_file.exists():
-        return False
+    from uploader.facebook_uploader.main import check_facebook_account as adapter_check_facebook_account
 
-    try:
-        payload = load_account_state(account_file)
-        validate_facebook_account_state(payload)
-        pages = fetch_facebook_pages(str(payload.get("user_access_token")))
-        selected_page = choose_facebook_page(pages, page_id=str(payload.get("page_id")))
-        if not str(selected_page.get("access_token") or "").strip():
-            raise RuntimeError("facebook account state missing page_access_token target")
-    except CliOperationError:
-        raise
-    except Exception as exc:
-        category = "capability_error" if _is_meta_capability_issue(exc) else "auth_error"
-        raise CliOperationError(
-            category=category,
-            platform="facebook",
-            action="check",
-            account_name=account_name,
-            retryable=category == "auth_error",
-            next_action=f"rerun sau facebook login --account {account_name}",
-            message=str(exc),
-        ) from exc
-    return True
+    return await adapter_check_facebook_account(account_name)
 
 
 async def upload_facebook_video(request: FacebookVideoUploadRequest) -> Path:
-    raise _adapter_not_ready_error(
-        platform="facebook",
-        action="upload-video",
-        account_name=request.account_name,
-        message="Facebook video adapter is not available yet.",
-    )
+    from uploader.facebook_uploader.main import upload_facebook_video as adapter_upload_facebook_video
+
+    return await adapter_upload_facebook_video(request)
 
 
 async def upload_facebook_note(request: FacebookNoteUploadRequest) -> Path:
-    raise _adapter_not_ready_error(
-        platform="facebook",
-        action="upload-note",
-        account_name=request.account_name,
-        message="Facebook note adapter is not available yet.",
-    )
+    from uploader.facebook_uploader.main import upload_facebook_note as adapter_upload_facebook_note
+
+    return await adapter_upload_facebook_note(request)
 
 
 async def login_douyin_account(account_name: str, headless: bool = True) -> dict:
