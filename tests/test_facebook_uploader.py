@@ -31,14 +31,14 @@ class FacebookPayloadTests(unittest.TestCase):
         )
         payloads = fb_main.build_facebook_photo_payloads(
             request,
-            image_urls=["https://cdn/a.jpg"],
+            image_sources=[Path("/tmp/a.jpg")],
         )
 
         self.assertEqual(
             payloads,
             [
                 {
-                    "url": "https://cdn/a.jpg",
+                    "source": Path("/tmp/a.jpg"),
                     "caption": "Launch\n\nBody\n\n#tag1",
                     "published": True,
                 }
@@ -56,10 +56,12 @@ class FacebookPayloadTests(unittest.TestCase):
         )
         payloads = fb_main.build_facebook_photo_payloads(
             request,
-            image_urls=["https://cdn/a.jpg", "https://cdn/b.jpg"],
+            image_sources=[Path("/tmp/a.jpg"), Path("/tmp/b.jpg")],
         )
 
         self.assertFalse(payloads[0]["published"])
+        self.assertEqual(payloads[0]["source"], Path("/tmp/a.jpg"))
+        self.assertEqual(payloads[1]["source"], Path("/tmp/b.jpg"))
         self.assertEqual(payloads[-1]["caption"], "Launch\n\nBody\n\n#tag1")
 
 
@@ -95,7 +97,7 @@ class FacebookUploadTests(unittest.TestCase):
             page_id="123",
             page_access_token="tok",
             payload={
-                "url": image.resolve().as_uri(),
+                "source": image.resolve(),
                 "caption": "Launch\n\nBody\n\n#tag1",
                 "published": True,
             },
@@ -143,7 +145,7 @@ class FacebookUploadTests(unittest.TestCase):
             {
                 "page_id": "123",
                 "page_access_token": "tok",
-                "payload": {"url": first_image.resolve().as_uri(), "published": False},
+                "payload": {"source": first_image.resolve(), "published": False},
             },
         )
         self.assertEqual(
@@ -151,7 +153,7 @@ class FacebookUploadTests(unittest.TestCase):
             {
                 "page_id": "123",
                 "page_access_token": "tok",
-                "payload": {"url": second_image.resolve().as_uri(), "published": False},
+                "payload": {"source": second_image.resolve(), "published": False},
             },
         )
         mock_publish_post.assert_called_once_with(
@@ -192,7 +194,7 @@ class FacebookUploadTests(unittest.TestCase):
             page_id="123",
             page_access_token="tok",
             payload={
-                "file_url": video.resolve().as_uri(),
+                "source": video.resolve(),
                 "description": "Launch\n\nBody\n\n#tag1",
             },
         )

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import requests
 
 META_GRAPH_API_BASE = "https://graph.facebook.com/v23.0"
@@ -17,6 +19,16 @@ def _require_field(payload: dict, field: str, *, context: str) -> str:
     if value in (None, ""):
         raise RuntimeError(f"{context} missing required field '{field}'")
     return str(value)
+
+
+def _post_with_optional_local_source(url: str, access_token: str, payload: dict) -> requests.Response:
+    data = {**payload, "access_token": access_token}
+    source = data.pop("source", None)
+    if source is None:
+        return requests.post(url, data=data, timeout=30)
+
+    with Path(source).open("rb") as source_handle:
+        return requests.post(url, data=data, files={"source": source_handle}, timeout=30)
 
 
 def exchange_code_for_token(app_id: str, app_secret: str, redirect_uri: str, code: str) -> dict:
@@ -99,10 +111,10 @@ def publish_instagram_media(instagram_user_id: str, access_token: str, creation_
 
 
 def publish_facebook_photo(page_id: str, page_access_token: str, payload: dict) -> dict:
-    response = requests.post(
+    response = _post_with_optional_local_source(
         f"{META_GRAPH_API_BASE}/{page_id}/photos",
-        data={**payload, "access_token": page_access_token},
-        timeout=30,
+        page_access_token,
+        payload,
     )
     response.raise_for_status()
     body = _expect_dict_payload(response.json(), context="facebook photo publish response")
@@ -112,10 +124,10 @@ def publish_facebook_photo(page_id: str, page_access_token: str, payload: dict) 
 
 
 def publish_facebook_video(page_id: str, page_access_token: str, payload: dict) -> dict:
-    response = requests.post(
+    response = _post_with_optional_local_source(
         f"{META_GRAPH_API_BASE}/{page_id}/videos",
-        data={**payload, "access_token": page_access_token},
-        timeout=30,
+        page_access_token,
+        payload,
     )
     response.raise_for_status()
     body = _expect_dict_payload(response.json(), context="facebook video publish response")

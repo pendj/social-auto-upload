@@ -62,16 +62,16 @@ def build_facebook_caption(title: str, note: str, tags: list[str]) -> str:
 
 def build_facebook_photo_payloads(
     request: FacebookNoteUploadRequest,
-    image_urls: list[str],
+    image_sources: list[Path],
 ) -> list[dict]:
-    if not image_urls:
-        raise ValueError("Facebook photo payloads require at least one image URL")
+    if not image_sources:
+        raise ValueError("Facebook photo payloads require at least one image source")
 
     caption = build_facebook_caption(request.title, request.note, request.tags)
-    if len(image_urls) == 1:
-        return [{"url": image_urls[0], "caption": caption, "published": True}]
+    if len(image_sources) == 1:
+        return [{"source": image_sources[0], "caption": caption, "published": True}]
 
-    payloads = [{"url": image_url, "published": False} for image_url in image_urls]
+    payloads = [{"source": image_source, "published": False} for image_source in image_sources]
     payloads[-1]["caption"] = caption
     return payloads
 
@@ -271,10 +271,6 @@ def _ensure_immediate_publish_only(action: str, account_name: str, publish_date:
         )
 
 
-def _build_file_url(media_file: Path) -> str:
-    return media_file.resolve().as_uri()
-
-
 def _publish_facebook_multi_photo_post(
     *,
     page_id: str,
@@ -315,7 +311,7 @@ def _stage_facebook_photo_uploads(
         staged = publish_facebook_photo(
             page_id=page_id,
             page_access_token=page_access_token,
-            payload={"url": payload["url"], "published": False},
+            payload={"source": payload["source"], "published": False},
         )
         media_id = str(staged.get("id") or "").strip()
         if not media_id:
@@ -336,7 +332,7 @@ async def upload_facebook_video(request: FacebookVideoUploadRequest) -> dict:
 
     page_id, page_access_token = get_facebook_publish_target(payload)
     description = build_facebook_caption(request.title, request.description, request.tags)
-    video_payload = {"file_url": _build_file_url(request.video_file)}
+    video_payload = {"source": request.video_file.resolve()}
     if description:
         video_payload["description"] = description
     return publish_facebook_video(
@@ -365,7 +361,7 @@ async def upload_facebook_note(request: FacebookNoteUploadRequest) -> dict:
     page_id, page_access_token = get_facebook_publish_target(payload)
     photo_payloads = build_facebook_photo_payloads(
         request,
-        image_urls=[_build_file_url(image_file) for image_file in request.image_files],
+        image_sources=[image_file.resolve() for image_file in request.image_files],
     )
     if len(photo_payloads) == 1:
         return publish_facebook_photo(

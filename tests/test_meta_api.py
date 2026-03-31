@@ -346,6 +346,37 @@ class MetaClientTests(unittest.TestCase):
             )
 
     @patch("uploader.meta_api.client.requests.post")
+    def test_publish_facebook_photo_uploads_local_source_as_multipart(self, mock_post):
+        response = MagicMock()
+        response.json.return_value = {"id": "photo-1"}
+        mock_post.return_value = response
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            image_path = Path(tmp_dir) / "a.jpg"
+            image_path.write_bytes(b"image-bytes")
+
+            result = publish_facebook_photo(
+                page_id="123",
+                page_access_token="tok",
+                payload={"source": image_path, "caption": "Launch", "published": True},
+            )
+
+        self.assertEqual(result["id"], "photo-1")
+        self.assertIn("/123/photos", mock_post.call_args.args[0])
+        self.assertEqual(
+            mock_post.call_args.kwargs["data"],
+            {
+                "caption": "Launch",
+                "published": True,
+                "access_token": "tok",
+            },
+        )
+        self.assertNotIn("source", mock_post.call_args.kwargs["data"])
+        self.assertIn("files", mock_post.call_args.kwargs)
+        uploaded_file = mock_post.call_args.kwargs["files"]["source"]
+        self.assertEqual(uploaded_file.name, str(image_path))
+
+    @patch("uploader.meta_api.client.requests.post")
     def test_publish_facebook_video_posts_to_page_videos(self, mock_post):
         response = MagicMock()
         response.json.return_value = {"id": "789"}
@@ -367,6 +398,36 @@ class MetaClientTests(unittest.TestCase):
                 "access_token": "tok",
             },
         )
+
+    @patch("uploader.meta_api.client.requests.post")
+    def test_publish_facebook_video_uploads_local_source_as_multipart(self, mock_post):
+        response = MagicMock()
+        response.json.return_value = {"id": "video-1"}
+        mock_post.return_value = response
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            video_path = Path(tmp_dir) / "a.mp4"
+            video_path.write_bytes(b"video-bytes")
+
+            result = publish_facebook_video(
+                page_id="123",
+                page_access_token="tok",
+                payload={"source": video_path, "description": "Launch"},
+            )
+
+        self.assertEqual(result["id"], "video-1")
+        self.assertIn("/123/videos", mock_post.call_args.args[0])
+        self.assertEqual(
+            mock_post.call_args.kwargs["data"],
+            {
+                "description": "Launch",
+                "access_token": "tok",
+            },
+        )
+        self.assertNotIn("source", mock_post.call_args.kwargs["data"])
+        self.assertIn("files", mock_post.call_args.kwargs)
+        uploaded_file = mock_post.call_args.kwargs["files"]["source"]
+        self.assertEqual(uploaded_file.name, str(video_path))
 
     @patch("uploader.meta_api.client.requests.post")
     def test_publish_facebook_video_requires_id_in_response(self, mock_post):
