@@ -3,11 +3,13 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import sys
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, tzinfo, timezone
 from pathlib import Path
 from typing import Iterable, Sequence
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from conf import (
     META_APP_ID,
@@ -252,14 +254,69 @@ async def run_scheduled_jobs() -> int:
     return await run_due_jobs(db_path)
 
 
-def normalize_schedule_for_storage(raw_schedule: datetime) -> dict:
-    local_now = datetime.now().astimezone()
-    tzinfo = local_now.tzinfo or timezone.utc
-    scheduled_local = raw_schedule.replace(tzinfo=tzinfo)
+def _resolve_local_timezone_name() -> str | None:
+    env_tz = os.environ.get("TZ", "").strip()
+    if env_tz:
+        return env_tz
+
+    timezone_file = Path("/etc/timezone")
+    if timezone_file.is_file():
+        tz_name = timezone_file.read_text(encoding="utf-8").strip()
+        if tz_name:
+            return tz_name
+
+    localtime_file = Path("/etc/localtime")
+    zoneinfo_root = Path("/usr/share/zoneinfo")
+    try:
+        resolved_localtime = localtime_file.resolve()
+    except OSError:
+        return None
+
+    if zoneinfo_root in resolved_localtime.parents:
+        return str(resolved_localtime.relative_to(zoneinfo_root))
+    return None
+
+
+def _resolve_local_timezone(local_timezone: str | tzinfo | None = None) -> tuple[tzinfo, str]:
+    if isinstance(local_timezone, str):
+        zone = ZoneInfo(local_timezone)
+        return zone, local_timezone
+    if isinstance(local_timezone, ZoneInfo):
+        return local_timezone, local_timezone.key
+    if local_timezone is not None:
+        return local_timezone, str(local_timezone)
+
+    current_tz = datetime.now().astimezone().tzinfo or timezone.utc
+    if isinstance(current_tz, ZoneInfo):
+        return current_tz, current_tz.key
+
+    zone_name = _resolve_local_timezone_name()
+    if zone_name:
+        try:
+            zone = ZoneInfo(zone_name)
+            return zone, zone_name
+        except ZoneInfoNotFoundError:
+            pass
+
+    return current_tz, str(current_tz)
+
+
+def _attach_local_timezone(raw_schedule: datetime, local_tz: tzinfo) -> datetime:
+    if raw_schedule.tzinfo is None:
+        return raw_schedule.replace(tzinfo=local_tz)
+    return raw_schedule.astimezone(local_tz)
+
+
+def normalize_schedule_for_storage(
+    raw_schedule: datetime,
+    local_timezone: str | tzinfo | None = None,
+) -> dict:
+    local_tz, timezone_name = _resolve_local_timezone(local_timezone)
+    scheduled_local = _attach_local_timezone(raw_schedule, local_tz)
     scheduled_utc = scheduled_local.astimezone(timezone.utc)
     return {
         "scheduled_local": scheduled_local.replace(tzinfo=None).isoformat(timespec="seconds"),
-        "scheduled_timezone": str(tzinfo),
+        "scheduled_timezone": timezone_name,
         "scheduled_utc": scheduled_utc.isoformat(timespec="seconds"),
     }
 
@@ -276,9 +333,25 @@ def enqueue_scheduled_job(
     action: str,
     payload: dict,
     raw_schedule: datetime,
+    now: datetime | None = None,
+    local_timezone: str | tzinfo | None = None,
 ) -> dict:
     initialize_db(db_path)
-    schedule_fields = normalize_schedule_for_storage(raw_schedule)
+    schedule_fields = normalize_schedule_for_storage(raw_schedule, local_timezone=local_timezone)
+    current_time = now or datetime.now(timezone.utc)
+    if current_time.tzinfo is None:
+        current_time = current_time.replace(tzinfo=timezone.utc)
+    scheduled_utc = datetime.fromisoformat(schedule_fields["scheduled_utc"])
+    if scheduled_utc <= current_time.astimezone(timezone.utc):
+        raise CliOperationError(
+            category="schedule_error",
+            platform=platform,
+            action=action,
+            account_name=account_name,
+            retryable=False,
+            next_action="choose a future schedule time and retry",
+            message="scheduled publish time must be in the future",
+        )
     job_id = create_job(
         db_path,
         {
@@ -1299,25 +1372,28 @@ async def dispatch(args: argparse.Namespace) -> int:
                 publish_date=args.schedule or 0,
             )
             if isinstance(request.publish_date, datetime):
-                scheduled = enqueue_scheduled_job(
-                    db_path=resolve_scheduler_db_path(),
-                    platform="facebook",
-                    account_name=request.account_name,
-                    action="upload-note",
-                    payload={
-                        "image_files": [str(path) for path in request.image_files],
-                        "title": request.title,
-                        "note": request.note,
-                        "tags": request.tags,
-                    },
-                    raw_schedule=request.publish_date,
-                )
-                print(
-                    "facebook upload-note scheduled: "
-                    f"account={request.account_name} "
-                    f"at {_format_schedule_for_cli(scheduled['scheduled_local'])} {scheduled['scheduled_timezone']}"
-                )
-                return 0
+                from uploader.facebook_uploader.main import should_use_facebook_native_schedule
+
+                if not should_use_facebook_native_schedule(request):
+                    scheduled = enqueue_scheduled_job(
+                        db_path=resolve_scheduler_db_path(),
+                        platform="facebook",
+                        account_name=request.account_name,
+                        action="upload-note",
+                        payload={
+                            "image_files": [str(path) for path in request.image_files],
+                            "title": request.title,
+                            "note": request.note,
+                            "tags": request.tags,
+                        },
+                        raw_schedule=request.publish_date,
+                    )
+                    print(
+                        "facebook upload-note scheduled: "
+                        f"account={request.account_name} "
+                        f"at {_format_schedule_for_cli(scheduled['scheduled_local'])} {scheduled['scheduled_timezone']}"
+                    )
+                    return 0
             try:
                 await upload_facebook_note(request)
             except CliOperationError:

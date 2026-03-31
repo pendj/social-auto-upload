@@ -4,9 +4,10 @@ import tempfile
 import types
 import unittest
 from argparse import Namespace
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
+from zoneinfo import ZoneInfo
 
 import sau_cli
 
@@ -463,3 +464,82 @@ class SchedulerCliIntegrationTests(unittest.TestCase):
         mock_enqueue.assert_not_called()
         mock_upload.assert_awaited_once()
         mock_print.assert_called_once_with("Facebook video upload submitted: demo.mp4")
+
+    def test_dispatch_facebook_upload_note_with_schedule_uses_native_when_enabled(self):
+        args = Namespace(
+            platform="facebook",
+            action="upload-note",
+            account="brand",
+            images=[Path("a.jpg")],
+            title="Launch",
+            note="copy",
+            tags="tag1",
+            schedule=datetime(2026, 3, 30, 20, 0, 0),
+        )
+
+        with patch(
+            "uploader.facebook_uploader.main.should_use_facebook_native_schedule",
+            return_value=True,
+        ):
+            with patch("sau_cli.enqueue_scheduled_job") as mock_enqueue:
+                with patch("sau_cli.upload_facebook_note", new=AsyncMock()) as mock_upload:
+                    with patch("builtins.print") as mock_print:
+                        code = asyncio.run(sau_cli.dispatch(args))
+
+        self.assertEqual(code, 0)
+        mock_enqueue.assert_not_called()
+        mock_upload.assert_awaited_once()
+        mock_print.assert_called_once_with("Facebook note upload submitted: 1 images")
+
+    def test_enqueue_scheduled_job_rejects_past_schedule(self):
+        db_path = Path("/tmp/publish_scheduler.sqlite3")
+        now = datetime(2026, 3, 30, 12, 0, tzinfo=timezone.utc)
+
+        with self.assertRaises(sau_cli.CliOperationError) as ctx:
+            sau_cli.enqueue_scheduled_job(
+                db_path=db_path,
+                platform="instagram",
+                account_name="brand",
+                action="upload-note",
+                payload={"title": "Launch"},
+                raw_schedule=datetime(2026, 3, 30, 11, 0, 0),
+                now=now,
+                local_timezone=timezone.utc,
+            )
+
+        error = ctx.exception
+        self.assertEqual(error.category, "schedule_error")
+        self.assertEqual(error.platform, "instagram")
+        self.assertEqual(error.action, "upload-note")
+        self.assertIn("must be in the future", error.message)
+
+    def test_normalize_schedule_for_storage_uses_zoneinfo_rules_when_available(self):
+        winter = sau_cli.normalize_schedule_for_storage(
+            datetime(2026, 1, 15, 12, 0, 0),
+            local_timezone="America/New_York",
+        )
+        summer = sau_cli.normalize_schedule_for_storage(
+            datetime(2026, 7, 15, 12, 0, 0),
+            local_timezone="America/New_York",
+        )
+
+        self.assertEqual(winter["scheduled_timezone"], "America/New_York")
+        self.assertEqual(winter["scheduled_utc"], "2026-01-15T17:00:00+00:00")
+        self.assertEqual(summer["scheduled_timezone"], "America/New_York")
+        self.assertEqual(summer["scheduled_utc"], "2026-07-15T16:00:00+00:00")
+
+    def test_normalize_schedule_for_storage_handles_dst_boundary_times(self):
+        schedule_fields = sau_cli.normalize_schedule_for_storage(
+            datetime(2026, 11, 1, 1, 30, 0),
+            local_timezone=ZoneInfo("America/New_York"),
+        )
+
+        self.assertEqual(schedule_fields["scheduled_timezone"], "America/New_York")
+        self.assertEqual(schedule_fields["scheduled_local"], "2026-11-01T01:30:00")
+        self.assertIn(
+            schedule_fields["scheduled_utc"],
+            {
+                "2026-11-01T05:30:00+00:00",
+                "2026-11-01T06:30:00+00:00",
+            },
+        )
