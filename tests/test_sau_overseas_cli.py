@@ -4,6 +4,7 @@ import tempfile
 import types
 import unittest
 from argparse import Namespace
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -350,3 +351,115 @@ class TiktokCliTests(unittest.TestCase):
         self.assertEqual(error.message, "TikTok cookie validation failed")
         self.assertNotIn("check boom", error.message)
         self.assertNotIn("check boom", str(error))
+
+
+class SchedulerCliIntegrationTests(unittest.TestCase):
+    def test_run_scheduled_jobs_uses_resolved_db_path(self):
+        db_path = Path("/tmp/publish_scheduler.sqlite3")
+        with patch("sau_cli.resolve_scheduler_db_path", return_value=db_path):
+            with patch("sau_cli.initialize_db") as mock_init_db:
+                with patch(
+                    "uploader.publish_scheduler.runner.run_due_jobs",
+                    new=AsyncMock(return_value=3),
+                ) as mock_run_due:
+                    completed = asyncio.run(sau_cli.run_scheduled_jobs())
+
+        self.assertEqual(completed, 3)
+        mock_init_db.assert_called_once_with(db_path)
+        mock_run_due.assert_awaited_once_with(db_path)
+
+    def test_dispatch_instagram_upload_note_with_schedule_enqueues_job(self):
+        args = Namespace(
+            platform="instagram",
+            action="upload-note",
+            account="brand",
+            images=[Path("a.jpg"), Path("b.jpg")],
+            title="Launch",
+            note="copy",
+            tags="tag1,tag2",
+            schedule=datetime(2026, 3, 30, 20, 0, 0),
+        )
+
+        with patch(
+            "sau_cli.enqueue_scheduled_job",
+            return_value={
+                "job_id": 1,
+                "scheduled_local": "2026-03-30T20:00:00",
+                "scheduled_timezone": "Asia/Shanghai",
+                "scheduled_utc": "2026-03-30T12:00:00+00:00",
+            },
+        ) as mock_enqueue:
+            with patch("sau_cli.upload_instagram_note", new=AsyncMock()) as mock_upload:
+                with patch("builtins.print") as mock_print:
+                    code = asyncio.run(sau_cli.dispatch(args))
+
+        self.assertEqual(code, 0)
+        mock_enqueue.assert_called_once()
+        mock_upload.assert_not_awaited()
+        mock_print.assert_called_once_with(
+            "instagram upload-note scheduled: account=brand at 2026-03-30 20:00 Asia/Shanghai"
+        )
+
+    def test_dispatch_facebook_upload_video_with_schedule_uses_managed_queue_when_native_disabled(self):
+        args = Namespace(
+            platform="facebook",
+            action="upload-video",
+            account="brand",
+            file=Path("demo.mp4"),
+            title="Launch",
+            desc="copy",
+            tags="tag1",
+            schedule=datetime(2026, 3, 30, 20, 0, 0),
+            thumbnail=None,
+        )
+
+        with patch(
+            "uploader.facebook_uploader.main.should_use_facebook_native_schedule",
+            return_value=False,
+        ):
+            with patch(
+                "sau_cli.enqueue_scheduled_job",
+                return_value={
+                    "job_id": 1,
+                    "scheduled_local": "2026-03-30T20:00:00",
+                    "scheduled_timezone": "Asia/Shanghai",
+                    "scheduled_utc": "2026-03-30T12:00:00+00:00",
+                },
+            ) as mock_enqueue:
+                with patch("sau_cli.upload_facebook_video", new=AsyncMock()) as mock_upload:
+                    with patch("builtins.print") as mock_print:
+                        code = asyncio.run(sau_cli.dispatch(args))
+
+        self.assertEqual(code, 0)
+        mock_enqueue.assert_called_once()
+        mock_upload.assert_not_awaited()
+        mock_print.assert_called_once_with(
+            "facebook upload-video scheduled: account=brand at 2026-03-30 20:00 Asia/Shanghai"
+        )
+
+    def test_dispatch_facebook_upload_video_with_schedule_uses_native_when_enabled(self):
+        args = Namespace(
+            platform="facebook",
+            action="upload-video",
+            account="brand",
+            file=Path("demo.mp4"),
+            title="Launch",
+            desc="copy",
+            tags="tag1",
+            schedule=datetime(2026, 3, 30, 20, 0, 0),
+            thumbnail=None,
+        )
+
+        with patch(
+            "uploader.facebook_uploader.main.should_use_facebook_native_schedule",
+            return_value=True,
+        ):
+            with patch("sau_cli.enqueue_scheduled_job") as mock_enqueue:
+                with patch("sau_cli.upload_facebook_video", new=AsyncMock()) as mock_upload:
+                    with patch("builtins.print") as mock_print:
+                        code = asyncio.run(sau_cli.dispatch(args))
+
+        self.assertEqual(code, 0)
+        mock_enqueue.assert_not_called()
+        mock_upload.assert_awaited_once()
+        mock_print.assert_called_once_with("Facebook video upload submitted: demo.mp4")

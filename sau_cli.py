@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import sys
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable, Sequence
 
@@ -49,6 +50,7 @@ from uploader.overseas_common import (
     resolve_account_file,
     resolve_runtime_home,
 )
+from uploader.publish_scheduler.store import create_job, initialize_db
 from uploader.xiaohongshu_uploader.main import (
     XIAOHONGSHU_PUBLISH_STRATEGY_IMMEDIATE,
     XIAOHONGSHU_PUBLISH_STRATEGY_SCHEDULED,
@@ -243,8 +245,53 @@ def _adapter_not_ready_error(
 
 
 async def run_scheduled_jobs() -> int:
-    _ = resolve_scheduler_db_path()
-    return 0
+    from uploader.publish_scheduler.runner import run_due_jobs
+
+    db_path = resolve_scheduler_db_path()
+    initialize_db(db_path)
+    return await run_due_jobs(db_path)
+
+
+def normalize_schedule_for_storage(raw_schedule: datetime) -> dict:
+    local_now = datetime.now().astimezone()
+    tzinfo = local_now.tzinfo or timezone.utc
+    scheduled_local = raw_schedule.replace(tzinfo=tzinfo)
+    scheduled_utc = scheduled_local.astimezone(timezone.utc)
+    return {
+        "scheduled_local": scheduled_local.replace(tzinfo=None).isoformat(timespec="seconds"),
+        "scheduled_timezone": str(tzinfo),
+        "scheduled_utc": scheduled_utc.isoformat(timespec="seconds"),
+    }
+
+
+def _format_schedule_for_cli(scheduled_local: str) -> str:
+    return datetime.fromisoformat(scheduled_local).strftime("%Y-%m-%d %H:%M")
+
+
+def enqueue_scheduled_job(
+    *,
+    db_path: Path,
+    platform: str,
+    account_name: str,
+    action: str,
+    payload: dict,
+    raw_schedule: datetime,
+) -> dict:
+    initialize_db(db_path)
+    schedule_fields = normalize_schedule_for_storage(raw_schedule)
+    job_id = create_job(
+        db_path,
+        {
+            "platform": platform,
+            "account_name": account_name,
+            "action": action,
+            "payload_json": json.dumps(payload, ensure_ascii=False),
+            "scheduled_local": schedule_fields["scheduled_local"],
+            "scheduled_timezone": schedule_fields["scheduled_timezone"],
+            "scheduled_utc": schedule_fields["scheduled_utc"],
+        },
+    )
+    return {"job_id": job_id, **schedule_fields}
 
 
 def _tiktok_login_guidance(account_name: str) -> str:
@@ -1049,6 +1096,26 @@ async def dispatch(args: argparse.Namespace) -> int:
                 tags=parse_tags(args.tags),
                 publish_date=args.schedule or 0,
             )
+            if isinstance(request.publish_date, datetime):
+                scheduled = enqueue_scheduled_job(
+                    db_path=resolve_scheduler_db_path(),
+                    platform="instagram",
+                    account_name=request.account_name,
+                    action="upload-video",
+                    payload={
+                        "video_file": str(request.video_file),
+                        "title": request.title,
+                        "description": request.description,
+                        "tags": request.tags,
+                    },
+                    raw_schedule=request.publish_date,
+                )
+                print(
+                    "instagram upload-video scheduled: "
+                    f"account={request.account_name} "
+                    f"at {_format_schedule_for_cli(scheduled['scheduled_local'])} {scheduled['scheduled_timezone']}"
+                )
+                return 0
             try:
                 await upload_instagram_video(request)
             except CliOperationError:
@@ -1075,6 +1142,26 @@ async def dispatch(args: argparse.Namespace) -> int:
                 tags=parse_tags(args.tags),
                 publish_date=args.schedule or 0,
             )
+            if isinstance(request.publish_date, datetime):
+                scheduled = enqueue_scheduled_job(
+                    db_path=resolve_scheduler_db_path(),
+                    platform="instagram",
+                    account_name=request.account_name,
+                    action="upload-note",
+                    payload={
+                        "image_files": [str(path) for path in request.image_files],
+                        "title": request.title,
+                        "note": request.note,
+                        "tags": request.tags,
+                    },
+                    raw_schedule=request.publish_date,
+                )
+                print(
+                    "instagram upload-note scheduled: "
+                    f"account={request.account_name} "
+                    f"at {_format_schedule_for_cli(scheduled['scheduled_local'])} {scheduled['scheduled_timezone']}"
+                )
+                return 0
             try:
                 await upload_instagram_note(request)
             except CliOperationError:
@@ -1161,6 +1248,30 @@ async def dispatch(args: argparse.Namespace) -> int:
                 publish_date=args.schedule or 0,
                 thumbnail_file=args.thumbnail,
             )
+            if isinstance(request.publish_date, datetime):
+                from uploader.facebook_uploader.main import should_use_facebook_native_schedule
+
+                if not should_use_facebook_native_schedule(request):
+                    scheduled = enqueue_scheduled_job(
+                        db_path=resolve_scheduler_db_path(),
+                        platform="facebook",
+                        account_name=request.account_name,
+                        action="upload-video",
+                        payload={
+                            "video_file": str(request.video_file),
+                            "title": request.title,
+                            "description": request.description,
+                            "tags": request.tags,
+                            "thumbnail_file": str(request.thumbnail_file) if request.thumbnail_file else None,
+                        },
+                        raw_schedule=request.publish_date,
+                    )
+                    print(
+                        "facebook upload-video scheduled: "
+                        f"account={request.account_name} "
+                        f"at {_format_schedule_for_cli(scheduled['scheduled_local'])} {scheduled['scheduled_timezone']}"
+                    )
+                    return 0
             try:
                 await upload_facebook_video(request)
             except CliOperationError:
@@ -1187,6 +1298,26 @@ async def dispatch(args: argparse.Namespace) -> int:
                 tags=parse_tags(args.tags),
                 publish_date=args.schedule or 0,
             )
+            if isinstance(request.publish_date, datetime):
+                scheduled = enqueue_scheduled_job(
+                    db_path=resolve_scheduler_db_path(),
+                    platform="facebook",
+                    account_name=request.account_name,
+                    action="upload-note",
+                    payload={
+                        "image_files": [str(path) for path in request.image_files],
+                        "title": request.title,
+                        "note": request.note,
+                        "tags": request.tags,
+                    },
+                    raw_schedule=request.publish_date,
+                )
+                print(
+                    "facebook upload-note scheduled: "
+                    f"account={request.account_name} "
+                    f"at {_format_schedule_for_cli(scheduled['scheduled_local'])} {scheduled['scheduled_timezone']}"
+                )
+                return 0
             try:
                 await upload_facebook_note(request)
             except CliOperationError:
