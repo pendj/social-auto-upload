@@ -12,6 +12,24 @@ class FacebookCaptionTests(unittest.TestCase):
 
 
 class FacebookPayloadTests(unittest.TestCase):
+    def test_build_facebook_photo_payloads_marks_single_photo_published_with_caption(self):
+        request = SimpleNamespace(title="Launch", note="Body", tags=["tag1"])
+        payloads = fb_main.build_facebook_photo_payloads(
+            request,
+            image_urls=["https://cdn/a.jpg"],
+        )
+
+        self.assertEqual(
+            payloads,
+            [
+                {
+                    "url": "https://cdn/a.jpg",
+                    "caption": "Launch\n\nBody\n\n#tag1",
+                    "published": True,
+                }
+            ],
+        )
+
     def test_build_facebook_photo_payloads_marks_intermediate_photos_unpublished(self):
         request = SimpleNamespace(title="Launch", note="Body", tags=["tag1"])
         payloads = fb_main.build_facebook_photo_payloads(
@@ -20,6 +38,7 @@ class FacebookPayloadTests(unittest.TestCase):
         )
 
         self.assertFalse(payloads[0]["published"])
+        self.assertEqual(payloads[-1]["caption"], "Launch\n\nBody\n\n#tag1")
 
 
 class FacebookScheduleStrategyTests(unittest.TestCase):

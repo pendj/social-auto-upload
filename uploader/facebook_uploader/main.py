@@ -58,16 +58,11 @@ def build_facebook_photo_payloads(
         raise ValueError("Facebook photo payloads require at least one image URL")
 
     caption = build_facebook_caption(request.title, request.note, request.tags)
-    is_multi_image = len(image_urls) > 1
-    payloads: list[dict] = []
+    if len(image_urls) == 1:
+        return [{"url": image_urls[0], "caption": caption, "published": True}]
 
-    for image_url in image_urls:
-        payload = {"url": image_url}
-        if is_multi_image:
-            payload["published"] = False
-        elif caption:
-            payload["caption"] = caption
-        payloads.append(payload)
+    payloads = [{"url": image_url, "published": False} for image_url in image_urls]
+    payloads[-1]["caption"] = caption
     return payloads
 
 
