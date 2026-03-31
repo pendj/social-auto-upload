@@ -49,6 +49,9 @@ from uploader.overseas_common import (
     CliOperationError,
     InstagramNoteUploadRequest,
     InstagramVideoUploadRequest,
+    XImagePostRequest,
+    XTextPostRequest,
+    XVideoPostRequest,
     resolve_account_file,
     resolve_runtime_home,
 )
@@ -596,6 +599,51 @@ async def upload_facebook_note(request: FacebookNoteUploadRequest) -> Path:
     return await adapter_upload_facebook_note(request)
 
 
+async def login_x_account(account_name: str) -> dict:
+    raise _adapter_not_ready_error(
+        platform="x",
+        action="login",
+        account_name=account_name,
+        message="X adapter is not implemented in this branch state",
+    )
+
+
+async def check_x_account(account_name: str) -> bool:
+    raise _adapter_not_ready_error(
+        platform="x",
+        action="check",
+        account_name=account_name,
+        message="X adapter is not implemented in this branch state",
+    )
+
+
+async def post_x_text(request: XTextPostRequest) -> dict:
+    raise _adapter_not_ready_error(
+        platform="x",
+        action="post-text",
+        account_name=request.account_name,
+        message="X adapter is not implemented in this branch state",
+    )
+
+
+async def post_x_images(request: XImagePostRequest) -> dict:
+    raise _adapter_not_ready_error(
+        platform="x",
+        action="post-images",
+        account_name=request.account_name,
+        message="X adapter is not implemented in this branch state",
+    )
+
+
+async def post_x_video(request: XVideoPostRequest) -> dict:
+    raise _adapter_not_ready_error(
+        platform="x",
+        action="post-video",
+        account_name=request.account_name,
+        message="X adapter is not implemented in this branch state",
+    )
+
+
 async def login_douyin_account(account_name: str, headless: bool = True) -> dict:
     account_file = resolve_account_file("douyin", account_name)
     return await douyin_setup(str(account_file), handle=True, return_detail=True, headless=headless)
@@ -987,6 +1035,26 @@ def build_parser() -> argparse.ArgumentParser:
     tiktok_upload_video_parser.add_argument("--thumbnail", type=existing_file_path, help="Optional thumbnail path")
     add_runtime_flags(tiktok_upload_video_parser)
 
+    x_parser = platform_parsers.add_parser("x", help="X operations")
+    x_actions = x_parser.add_subparsers(dest="action", required=True)
+    x_login_parser = x_actions.add_parser("login", help="X login")
+    x_login_parser.add_argument("--account", required=True, help="X user-defined account_name")
+    x_check_parser = x_actions.add_parser("check", help="X check")
+    x_check_parser.add_argument("--account", required=True, help="X user-defined account_name")
+    x_post_text_parser = x_actions.add_parser("post-text", help="Publish one text post to X")
+    x_post_text_parser.add_argument("--account", required=True, help="X user-defined account_name")
+    x_post_text_parser.add_argument("--text", required=True, help="Post text")
+    x_post_images_parser = x_actions.add_parser("post-images", help="Publish one image post to X")
+    x_post_images_parser.add_argument("--account", required=True, help="X user-defined account_name")
+    x_post_images_parser.add_argument(
+        "--images", required=True, nargs="+", type=existing_file_path, help="Image file paths"
+    )
+    x_post_images_parser.add_argument("--text", default="", help="Optional post text")
+    x_post_video_parser = x_actions.add_parser("post-video", help="Publish one video post to X")
+    x_post_video_parser.add_argument("--account", required=True, help="X user-defined account_name")
+    x_post_video_parser.add_argument("--file", required=True, type=existing_file_path, help="Video file path")
+    x_post_video_parser.add_argument("--text", default="", help="Optional post text")
+
     instagram_parser = platform_parsers.add_parser("instagram", help="Instagram operations")
     instagram_actions = instagram_parser.add_subparsers(dest="action", required=True)
     for action_name in ("login", "check"):
@@ -1145,6 +1213,55 @@ async def dispatch(args: argparse.Namespace) -> int:
             retryable=False,
             next_action="choose one of: login, check, upload-video",
             message=f"Unsupported TikTok action: {args.action}",
+        )
+
+    if args.platform == "x":
+        if args.action == "login":
+            result = await login_x_account(args.account)
+            if not result["success"]:
+                raise RuntimeError(result["message"])
+            print(f"X login flow completed: {result['account_file']}")
+            return 0
+
+        if args.action == "check":
+            is_valid = await check_x_account(args.account)
+            print("valid" if is_valid else "invalid")
+            return 0 if is_valid else 1
+
+        if args.action == "post-text":
+            request = XTextPostRequest(account_name=args.account, text=args.text)
+            await post_x_text(request)
+            print("X text post submitted")
+            return 0
+
+        if args.action == "post-images":
+            request = XImagePostRequest(
+                account_name=args.account,
+                image_files=parse_image_files(args.images),
+                text=args.text,
+            )
+            await post_x_images(request)
+            print(f"X image post submitted: {len(request.image_files)} images")
+            return 0
+
+        if args.action == "post-video":
+            request = XVideoPostRequest(
+                account_name=args.account,
+                video_file=args.file,
+                text=args.text,
+            )
+            await post_x_video(request)
+            print(f"X video post submitted: {request.video_file}")
+            return 0
+
+        raise CliOperationError(
+            category="capability_error",
+            platform="x",
+            action=args.action,
+            account_name=getattr(args, "account", "unknown"),
+            retryable=False,
+            next_action="choose one of: login, check, post-text, post-images, post-video",
+            message=f"Unsupported X action: {args.action}",
         )
 
     if args.platform == "instagram":
@@ -1356,29 +1473,26 @@ async def dispatch(args: argparse.Namespace) -> int:
                 thumbnail_file=args.thumbnail,
             )
             if isinstance(request.publish_date, datetime):
-                from uploader.facebook_uploader.main import should_use_facebook_native_schedule
-
-                if not should_use_facebook_native_schedule(request):
-                    scheduled = enqueue_scheduled_job(
-                        db_path=resolve_scheduler_db_path(),
-                        platform="facebook",
-                        account_name=request.account_name,
-                        action="upload-video",
-                        payload={
-                            "video_file": str(request.video_file),
-                            "title": request.title,
-                            "description": request.description,
-                            "tags": request.tags,
-                            "thumbnail_file": str(request.thumbnail_file) if request.thumbnail_file else None,
-                        },
-                        raw_schedule=request.publish_date,
-                    )
-                    print(
-                        "facebook upload-video scheduled: "
-                        f"account={request.account_name} "
-                        f"at {_format_schedule_for_cli(scheduled['scheduled_local'])} {scheduled['scheduled_timezone']}"
-                    )
-                    return 0
+                scheduled = enqueue_scheduled_job(
+                    db_path=resolve_scheduler_db_path(),
+                    platform="facebook",
+                    account_name=request.account_name,
+                    action="upload-video",
+                    payload={
+                        "video_file": str(request.video_file),
+                        "title": request.title,
+                        "description": request.description,
+                        "tags": request.tags,
+                        "thumbnail_file": str(request.thumbnail_file) if request.thumbnail_file else None,
+                    },
+                    raw_schedule=request.publish_date,
+                )
+                print(
+                    "facebook upload-video scheduled: "
+                    f"account={request.account_name} "
+                    f"at {_format_schedule_for_cli(scheduled['scheduled_local'])} {scheduled['scheduled_timezone']}"
+                )
+                return 0
             try:
                 await upload_facebook_video(request)
             except CliOperationError:
@@ -1406,28 +1520,25 @@ async def dispatch(args: argparse.Namespace) -> int:
                 publish_date=args.schedule or 0,
             )
             if isinstance(request.publish_date, datetime):
-                from uploader.facebook_uploader.main import should_use_facebook_native_schedule
-
-                if not should_use_facebook_native_schedule(request):
-                    scheduled = enqueue_scheduled_job(
-                        db_path=resolve_scheduler_db_path(),
-                        platform="facebook",
-                        account_name=request.account_name,
-                        action="upload-note",
-                        payload={
-                            "image_files": [str(path) for path in request.image_files],
-                            "title": request.title,
-                            "note": request.note,
-                            "tags": request.tags,
-                        },
-                        raw_schedule=request.publish_date,
-                    )
-                    print(
-                        "facebook upload-note scheduled: "
-                        f"account={request.account_name} "
-                        f"at {_format_schedule_for_cli(scheduled['scheduled_local'])} {scheduled['scheduled_timezone']}"
-                    )
-                    return 0
+                scheduled = enqueue_scheduled_job(
+                    db_path=resolve_scheduler_db_path(),
+                    platform="facebook",
+                    account_name=request.account_name,
+                    action="upload-note",
+                    payload={
+                        "image_files": [str(path) for path in request.image_files],
+                        "title": request.title,
+                        "note": request.note,
+                        "tags": request.tags,
+                    },
+                    raw_schedule=request.publish_date,
+                )
+                print(
+                    "facebook upload-note scheduled: "
+                    f"account={request.account_name} "
+                    f"at {_format_schedule_for_cli(scheduled['scheduled_local'])} {scheduled['scheduled_timezone']}"
+                )
+                return 0
             try:
                 await upload_facebook_note(request)
             except CliOperationError:

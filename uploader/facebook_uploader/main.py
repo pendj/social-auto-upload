@@ -262,12 +262,6 @@ def _ensure_media_exists(account_name: str, action: str, media_files: list[Path]
                 message=f"media file does not exist: {media_file}",
             )
 
-
-def should_use_facebook_native_schedule(request) -> bool:
-    # Phase 2 policy is CLI-managed scheduling only.
-    return False
-
-
 def _ensure_immediate_publish_only(action: str, account_name: str, publish_date: datetime | int) -> None:
     if publish_date != 0:
         _raise_schedule_error(

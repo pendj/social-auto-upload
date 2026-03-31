@@ -20,6 +20,38 @@ class OverseasCliParserTests(unittest.TestCase):
         self.assertEqual(args.action, "login")
         self.assertEqual(args.account, "brand")
 
+    def test_x_login_parser(self):
+        parser = sau_cli.build_parser()
+        args = parser.parse_args(["x", "login", "--account", "brand"])
+        self.assertEqual(args.platform, "x")
+        self.assertEqual(args.action, "login")
+
+    def test_x_post_text_parser(self):
+        parser = sau_cli.build_parser()
+        args = parser.parse_args(["x", "post-text", "--account", "brand", "--text", "hello"])
+        self.assertEqual(args.text, "hello")
+
+    def test_x_post_video_rejects_schedule_flag(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            video = Path(tmp_dir) / "clip.mp4"
+            video.write_bytes(b"video")
+            parser = sau_cli.build_parser()
+            with self.assertRaises(SystemExit):
+                parser.parse_args(
+                    [
+                        "x",
+                        "post-video",
+                        "--account",
+                        "brand",
+                        "--file",
+                        str(video),
+                        "--text",
+                        "launch",
+                        "--schedule",
+                        "2026-04-01 20:00",
+                    ]
+                )
+
     def test_instagram_upload_note_defaults(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             image_file = Path(tmp_dir) / "image.png"
@@ -131,6 +163,21 @@ class OverseasCliParserTests(unittest.TestCase):
 
 
 class OverseasCliDispatchTests(unittest.TestCase):
+    def test_dispatch_x_post_images_builds_request(self):
+        args = Namespace(
+            platform="x",
+            action="post-images",
+            account="brand",
+            images=[Path("a.jpg"), Path("b.jpg")],
+            text="launch",
+        )
+        with patch("sau_cli.post_x_images", new=AsyncMock()) as mock_post:
+            asyncio.run(sau_cli.dispatch(args))
+        request = mock_post.await_args.args[0]
+        self.assertEqual(request.account_name, "brand")
+        self.assertEqual(request.text, "launch")
+        self.assertEqual(request.image_files, [Path("a.jpg"), Path("b.jpg")])
+
     def test_dispatch_tiktok_upload_video_builds_request(self):
         args = Namespace(
             platform="tiktok",
