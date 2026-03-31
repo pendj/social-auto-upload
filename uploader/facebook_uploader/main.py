@@ -254,10 +254,7 @@ def _ensure_media_exists(account_name: str, action: str, media_files: list[Path]
 
 
 def should_use_facebook_native_schedule(request) -> bool:
-    publish_date = getattr(request, "publish_date", 0)
-    if not isinstance(publish_date, datetime):
-        return False
-    return hasattr(request, "video_file") and not hasattr(request, "image_files")
+    return False
 
 
 async def upload_facebook_video(request: FacebookVideoUploadRequest) -> Path:

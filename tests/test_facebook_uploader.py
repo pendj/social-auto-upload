@@ -42,9 +42,9 @@ class FacebookPayloadTests(unittest.TestCase):
 
 
 class FacebookScheduleStrategyTests(unittest.TestCase):
-    def test_should_use_facebook_native_schedule_for_scheduled_video(self):
+    def test_should_not_use_facebook_native_schedule_for_scheduled_video_until_supported(self):
         request = SimpleNamespace(
             video_file="demo.mp4",
             publish_date=datetime.now() + timedelta(days=1),
         )
-        self.assertTrue(fb_main.should_use_facebook_native_schedule(request))
+        self.assertFalse(fb_main.should_use_facebook_native_schedule(request))
