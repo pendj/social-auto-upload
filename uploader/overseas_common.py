@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 from conf import BASE_DIR
@@ -32,6 +33,26 @@ class CliOperationError(Exception):
             f"account={self.account_name} {retryable_state} - {self.message}. "
             f"Next: {self.next_action}"
         )
+
+
+@dataclass(slots=True)
+class InstagramVideoUploadRequest:
+    account_name: str
+    video_file: Path
+    title: str
+    description: str
+    tags: list[str]
+    publish_date: datetime | int
+
+
+@dataclass(slots=True)
+class InstagramNoteUploadRequest:
+    account_name: str
+    image_files: list[Path]
+    title: str
+    note: str
+    tags: list[str]
+    publish_date: datetime | int
 
 
 def resolve_runtime_home() -> Path:

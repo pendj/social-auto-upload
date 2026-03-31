@@ -4,11 +4,14 @@ import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from types import SimpleNamespace
 from unittest.mock import patch
 
 from uploader.instagram_uploader import main as ig_main
-from uploader.overseas_common import CliOperationError
+from uploader.overseas_common import (
+    CliOperationError,
+    InstagramNoteUploadRequest,
+    InstagramVideoUploadRequest,
+)
 
 
 class InstagramCaptionTests(unittest.TestCase):
@@ -28,7 +31,7 @@ class InstagramCaptionTests(unittest.TestCase):
 
 class InstagramPayloadTests(unittest.TestCase):
     def test_build_instagram_note_request_uses_single_image_payload_for_one_image(self):
-        request = SimpleNamespace(
+        request = InstagramNoteUploadRequest(
             account_name="brand",
             image_files=[],
             title="Launch",
@@ -50,7 +53,7 @@ class InstagramPayloadTests(unittest.TestCase):
         )
 
     def test_build_instagram_note_request_uses_carousel_for_multiple_images(self):
-        request = SimpleNamespace(
+        request = InstagramNoteUploadRequest(
             account_name="brand",
             image_files=[],
             title="Title",
@@ -142,7 +145,7 @@ class InstagramAuthFlowTests(unittest.TestCase):
 
 class InstagramUploadGuardTests(unittest.TestCase):
     def test_upload_video_checks_account_state_before_reporting_staging_gap(self):
-        request = SimpleNamespace(
+        request = InstagramVideoUploadRequest(
             account_name="brand",
             video_file=Path("/tmp/video.mp4"),
             title="Launch",
@@ -163,7 +166,7 @@ class InstagramUploadGuardTests(unittest.TestCase):
 
     def test_upload_note_raises_schedule_error_for_future_publish(self):
         future_time = datetime.now() + timedelta(days=1)
-        request = SimpleNamespace(
+        request = InstagramNoteUploadRequest(
             account_name="brand",
             image_files=[Path("/tmp/img1.png"), Path("/tmp/img2.png")],
             title="Launch",
@@ -182,7 +185,7 @@ class InstagramUploadGuardTests(unittest.TestCase):
         with TemporaryDirectory() as tmp_dir:
             video_file = Path(tmp_dir) / "video.mp4"
             video_file.write_bytes(b"video")
-            request = SimpleNamespace(
+            request = InstagramVideoUploadRequest(
                 account_name="brand",
                 video_file=video_file,
                 title="Launch",

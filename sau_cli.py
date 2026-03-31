@@ -42,7 +42,13 @@ from uploader.meta_api.runtime import (
     save_account_state,
     validate_facebook_account_state,
 )
-from uploader.overseas_common import CliOperationError, resolve_account_file, resolve_runtime_home
+from uploader.overseas_common import (
+    CliOperationError,
+    InstagramNoteUploadRequest,
+    InstagramVideoUploadRequest,
+    resolve_account_file,
+    resolve_runtime_home,
+)
 from uploader.xiaohongshu_uploader.main import (
     XIAOHONGSHU_PUBLISH_STRATEGY_IMMEDIATE,
     XIAOHONGSHU_PUBLISH_STRATEGY_SCHEDULED,
@@ -160,26 +166,6 @@ class TiktokVideoUploadRequest:
     thumbnail_file: Path | None = None
     debug: bool = True
     headless: bool = True
-
-
-@dataclass(slots=True)
-class InstagramVideoUploadRequest:
-    account_name: str
-    video_file: Path
-    title: str
-    description: str
-    tags: list[str]
-    publish_date: datetime | int
-
-
-@dataclass(slots=True)
-class InstagramNoteUploadRequest:
-    account_name: str
-    image_files: list[Path]
-    title: str
-    note: str
-    tags: list[str]
-    publish_date: datetime | int
 
 
 @dataclass(slots=True)

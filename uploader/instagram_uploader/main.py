@@ -24,7 +24,12 @@ from uploader.meta_api.runtime import (
     save_account_state,
     validate_instagram_account_state,
 )
-from uploader.overseas_common import CliOperationError, resolve_account_file
+from uploader.overseas_common import (
+    CliOperationError,
+    InstagramNoteUploadRequest,
+    InstagramVideoUploadRequest,
+    resolve_account_file,
+)
 
 
 def _normalized_tags(tags: Iterable[str]) -> list[str]:
@@ -254,7 +259,7 @@ def _ensure_media_exists(account_name: str, action: str, media_files: list[Path]
             )
 
 
-def build_instagram_note_request(request, image_urls: list[str]) -> dict:
+def build_instagram_note_request(request: InstagramNoteUploadRequest, image_urls: list[str]) -> dict:
     if not image_urls:
         raise ValueError("Instagram note request requires at least one image URL")
 
@@ -269,7 +274,7 @@ def build_instagram_note_request(request, image_urls: list[str]) -> dict:
     return {"image_url": image_urls[0], "caption": caption}
 
 
-async def upload_instagram_video(request) -> Path:
+async def upload_instagram_video(request: InstagramVideoUploadRequest) -> Path:
     if request.publish_date:
         _raise_schedule_error(
             action="upload-video",
@@ -290,7 +295,7 @@ async def upload_instagram_video(request) -> Path:
     )
 
 
-async def upload_instagram_note(request) -> Path:
+async def upload_instagram_note(request: InstagramNoteUploadRequest) -> Path:
     if request.publish_date:
         _raise_schedule_error(
             action="upload-note",
