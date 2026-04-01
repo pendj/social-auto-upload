@@ -89,6 +89,43 @@ class XAccountTests(unittest.TestCase):
         mock_open.assert_awaited_once_with("brand", action="check")
         mock_compose.assert_awaited_once_with("page")
 
+    def test_login_x_account_normalizes_browser_failures_as_auth_error(self):
+        fake_async_playwright = MagicMock()
+        fake_async_playwright.__aenter__ = AsyncMock(return_value=MagicMock())
+        fake_async_playwright.__aexit__ = AsyncMock(return_value=None)
+
+        with patch("uploader.x_uploader.main.async_playwright", return_value=fake_async_playwright):
+            with patch(
+                "uploader.x_uploader.main._launch_browser",
+                new=AsyncMock(side_effect=RuntimeError("session expired")),
+            ):
+                with self.assertRaises(CliOperationError) as ctx:
+                    asyncio.run(x_main.login_x_account("brand"))
+
+        self.assertEqual(ctx.exception.category, "auth_error")
+        self.assertEqual(ctx.exception.action, "login")
+
+    def test_check_x_account_returns_false_when_saved_session_is_invalid(self):
+        with TemporaryDirectory() as tmp_dir:
+            account_file = Path(tmp_dir) / "x_brand.json"
+            account_file.write_text("{}", encoding="utf-8")
+            auth_error = CliOperationError(
+                category="auth_error",
+                platform="x",
+                action="check",
+                account_name="brand",
+                retryable=True,
+                next_action="rerun sau x login --account brand",
+                message="saved session expired",
+            )
+
+            with patch("uploader.x_uploader.main.resolve_account_file", return_value=account_file):
+                with patch(
+                    "uploader.x_uploader.main._open_authenticated_context",
+                    new=AsyncMock(side_effect=auth_error),
+                ):
+                    self.assertFalse(asyncio.run(x_main.check_x_account("brand")))
+
 
 class XPostingValidationTests(unittest.TestCase):
     def test_post_text_requires_non_empty_text(self):
@@ -127,6 +164,19 @@ class XPostingValidationTests(unittest.TestCase):
 
             with self.assertRaises(CliOperationError) as ctx:
                 asyncio.run(x_main.post_x_images(request))
+
+        self.assertEqual(ctx.exception.category, "publish_error")
+        self.assertEqual(ctx.exception.action, "post-images")
+
+    def test_post_images_requires_existing_files(self):
+        request = XImagePostRequest(
+            account_name="brand",
+            image_files=[Path("/tmp/missing-image.png")],
+            text="launch",
+        )
+
+        with self.assertRaises(CliOperationError) as ctx:
+            asyncio.run(x_main.post_x_images(request))
 
         self.assertEqual(ctx.exception.category, "publish_error")
         self.assertEqual(ctx.exception.action, "post-images")
