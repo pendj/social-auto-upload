@@ -134,6 +134,21 @@ def _is_meta_capability_issue(exc: Exception) -> bool:
     return any(marker in message for marker in markers)
 
 
+def _is_meta_auth_issue(exc: Exception) -> bool:
+    message = str(exc).lower()
+    markers = (
+        "access token",
+        "oauth",
+        "permission",
+        "permissions",
+        "expired",
+        "invalid token",
+        "session",
+        "authorization",
+    )
+    return any(marker in message for marker in markers)
+
+
 async def login_instagram_account(account_name: str) -> dict:
     app_id, app_secret = _resolve_meta_app_credentials(
         platform="instagram",
@@ -262,6 +277,31 @@ def _normalize_upload_prereq_error(action: str, account_name: str, exc: Exceptio
     ) from exc
 
 
+def _normalize_upload_publish_error(action: str, account_name: str, exc: Exception) -> None:
+    if isinstance(exc, CliOperationError):
+        raise exc
+
+    if _is_meta_capability_issue(exc):
+        category = "capability_error"
+        next_action = f"rerun sau instagram login --account {account_name}"
+    elif _is_meta_auth_issue(exc):
+        category = "auth_error"
+        next_action = f"rerun sau instagram login --account {account_name}"
+    else:
+        category = "publish_error"
+        next_action = f"rerun sau instagram {action} --account {account_name}"
+
+    raise CliOperationError(
+        category=category,
+        platform="instagram",
+        action=action,
+        account_name=account_name,
+        retryable=category != "capability_error",
+        next_action=next_action,
+        message=str(exc),
+    ) from exc
+
+
 def _ensure_media_exists(account_name: str, action: str, media_files: list[Path]) -> None:
     for media_file in media_files:
         if not media_file.exists():
@@ -356,23 +396,26 @@ async def upload_instagram_video(request: InstagramVideoUploadRequest) -> dict:
         _normalize_upload_prereq_error("upload-video", request.account_name, exc)
 
     _ensure_media_exists(request.account_name, "upload-video", [request.video_file])
-    video_url = _resolve_instagram_public_media_url(
-        action="upload-video",
-        account_name=request.account_name,
-        media_file=request.video_file,
-    )
-    instagram_user_id = str(account_state.get("instagram_user_id") or "")
-    access_token = str(account_state.get("access_token") or "")
-    container = create_instagram_media_container(
-        instagram_user_id=instagram_user_id,
-        access_token=access_token,
-        payload=build_instagram_video_request(request, video_url),
-    )
-    return publish_instagram_media(
-        instagram_user_id=instagram_user_id,
-        access_token=access_token,
-        creation_id=str(container["id"]),
-    )
+    try:
+        video_url = _resolve_instagram_public_media_url(
+            action="upload-video",
+            account_name=request.account_name,
+            media_file=request.video_file,
+        )
+        instagram_user_id = str(account_state.get("instagram_user_id") or "")
+        access_token = str(account_state.get("access_token") or "")
+        container = create_instagram_media_container(
+            instagram_user_id=instagram_user_id,
+            access_token=access_token,
+            payload=build_instagram_video_request(request, video_url),
+        )
+        return publish_instagram_media(
+            instagram_user_id=instagram_user_id,
+            access_token=access_token,
+            creation_id=str(container["id"]),
+        )
+    except Exception as exc:
+        _normalize_upload_publish_error("upload-video", request.account_name, exc)
 
 
 async def upload_instagram_note(request: InstagramNoteUploadRequest) -> dict:
@@ -393,48 +436,51 @@ async def upload_instagram_note(request: InstagramNoteUploadRequest) -> dict:
         validate_carousel_items(request.image_files)
     _ensure_media_exists(request.account_name, "upload-note", request.image_files)
 
-    instagram_user_id = str(account_state.get("instagram_user_id") or "")
-    access_token = str(account_state.get("access_token") or "")
-    image_urls = [
-        _resolve_instagram_public_media_url(
-            action="upload-note",
-            account_name=request.account_name,
-            media_file=image_file,
-        )
-        for image_file in request.image_files
-    ]
+    try:
+        instagram_user_id = str(account_state.get("instagram_user_id") or "")
+        access_token = str(account_state.get("access_token") or "")
+        image_urls = [
+            _resolve_instagram_public_media_url(
+                action="upload-note",
+                account_name=request.account_name,
+                media_file=image_file,
+            )
+            for image_file in request.image_files
+        ]
 
-    if len(image_urls) == 1:
-        container = create_instagram_media_container(
+        if len(image_urls) == 1:
+            container = create_instagram_media_container(
+                instagram_user_id=instagram_user_id,
+                access_token=access_token,
+                payload=build_instagram_note_request(request, image_urls),
+            )
+            return publish_instagram_media(
+                instagram_user_id=instagram_user_id,
+                access_token=access_token,
+                creation_id=str(container["id"]),
+            )
+
+        child_container_ids: list[str] = []
+        for image_url in image_urls:
+            child = create_instagram_media_container(
+                instagram_user_id=instagram_user_id,
+                access_token=access_token,
+                payload={
+                    "image_url": image_url,
+                    "is_carousel_item": True,
+                },
+            )
+            child_container_ids.append(str(child["id"]))
+
+        carousel_container = create_instagram_media_container(
             instagram_user_id=instagram_user_id,
             access_token=access_token,
-            payload=build_instagram_note_request(request, image_urls),
+            payload=build_instagram_carousel_request(request, child_container_ids),
         )
         return publish_instagram_media(
             instagram_user_id=instagram_user_id,
             access_token=access_token,
-            creation_id=str(container["id"]),
+            creation_id=str(carousel_container["id"]),
         )
-
-    child_container_ids: list[str] = []
-    for image_url in image_urls:
-        child = create_instagram_media_container(
-            instagram_user_id=instagram_user_id,
-            access_token=access_token,
-            payload={
-                "image_url": image_url,
-                "is_carousel_item": True,
-            },
-        )
-        child_container_ids.append(str(child["id"]))
-
-    carousel_container = create_instagram_media_container(
-        instagram_user_id=instagram_user_id,
-        access_token=access_token,
-        payload=build_instagram_carousel_request(request, child_container_ids),
-    )
-    return publish_instagram_media(
-        instagram_user_id=instagram_user_id,
-        access_token=access_token,
-        creation_id=str(carousel_container["id"]),
-    )
+    except Exception as exc:
+        _normalize_upload_publish_error("upload-note", request.account_name, exc)

@@ -480,6 +480,28 @@ class SchedulerCliIntegrationTests(unittest.TestCase):
             "instagram upload-video scheduled: account=brand at 2026-03-30 20:00 Asia/Shanghai"
         )
 
+    def test_dispatch_instagram_upload_video_without_schedule_submits_immediately(self):
+        args = Namespace(
+            platform="instagram",
+            action="upload-video",
+            account="brand",
+            file=Path("demo.mp4"),
+            title="Launch",
+            desc="copy",
+            tags="tag1,tag2",
+            schedule=0,
+        )
+
+        with patch("sau_cli.enqueue_scheduled_job") as mock_enqueue:
+            with patch("sau_cli.upload_instagram_video", new=AsyncMock()) as mock_upload:
+                with patch("builtins.print") as mock_print:
+                    code = asyncio.run(sau_cli.dispatch(args))
+
+        self.assertEqual(code, 0)
+        mock_enqueue.assert_not_called()
+        mock_upload.assert_awaited_once()
+        mock_print.assert_called_once_with("Instagram video upload submitted: demo.mp4")
+
     def test_dispatch_facebook_upload_video_with_schedule_enqueues_job(self):
         args = Namespace(
             platform="facebook",

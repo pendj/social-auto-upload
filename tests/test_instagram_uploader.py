@@ -405,3 +405,61 @@ class InstagramUploadGuardTests(unittest.TestCase):
         self.assertEqual(getattr(ctx.exception, "category", None), "capability_error")
         self.assertEqual(getattr(ctx.exception, "action", None), "upload-note")
         self.assertIn("INSTAGRAM_MEDIA_PUBLIC_URL_MAP", getattr(ctx.exception, "message", ""))
+
+    @patch("uploader.instagram_uploader.main.create_instagram_media_container")
+    @patch("uploader.instagram_uploader.main._load_instagram_account_state")
+    def test_upload_video_normalizes_meta_auth_failures(self, mock_state, mock_create):
+        mock_state.return_value = {"access_token": "tok", "instagram_user_id": "1784"}
+        mock_create.side_effect = RuntimeError("access token expired")
+
+        with TemporaryDirectory() as tmp_dir:
+            video_file = Path(tmp_dir) / "video.mp4"
+            video_file.write_bytes(b"video")
+            request = InstagramVideoUploadRequest(
+                account_name="brand",
+                video_file=video_file,
+                title="Launch",
+                description="",
+                tags=[],
+                publish_date=0,
+            )
+
+            with patch.object(
+                ig_main,
+                "INSTAGRAM_MEDIA_PUBLIC_URL_MAP",
+                {str(video_file.resolve()): "https://cdn.example.com/a.mp4"},
+            ):
+                with self.assertRaises(CliOperationError) as ctx:
+                    asyncio.run(ig_main.upload_instagram_video(request))
+
+        self.assertEqual(getattr(ctx.exception, "category", None), "auth_error")
+        self.assertEqual(getattr(ctx.exception, "action", None), "upload-video")
+
+    @patch("uploader.instagram_uploader.main.create_instagram_media_container")
+    @patch("uploader.instagram_uploader.main._load_instagram_account_state")
+    def test_upload_note_normalizes_meta_capability_failures(self, mock_state, mock_create):
+        mock_state.return_value = {"access_token": "tok", "instagram_user_id": "1784"}
+        mock_create.side_effect = RuntimeError("instagram account state missing instagram_user_id target")
+
+        with TemporaryDirectory() as tmp_dir:
+            image_file = Path(tmp_dir) / "image.jpg"
+            image_file.write_bytes(b"image")
+            request = InstagramNoteUploadRequest(
+                account_name="brand",
+                image_files=[image_file],
+                title="Launch",
+                note="Body",
+                tags=["tag1"],
+                publish_date=0,
+            )
+
+            with patch.object(
+                ig_main,
+                "INSTAGRAM_MEDIA_PUBLIC_URL_MAP",
+                {str(image_file.resolve()): "https://cdn.example.com/a.jpg"},
+            ):
+                with self.assertRaises(CliOperationError) as ctx:
+                    asyncio.run(ig_main.upload_instagram_note(request))
+
+        self.assertEqual(getattr(ctx.exception, "category", None), "capability_error")
+        self.assertEqual(getattr(ctx.exception, "action", None), "upload-note")
