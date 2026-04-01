@@ -32,6 +32,7 @@
 | 视频号 | ✅ | ✅ | ❌ | ✅ | ❌ | ❌ | 对应 `tencent_uploader` |
 | 百家号 | ✅ | ✅ | ❌ | ✅ | ❌ | ❌ | 浏览器自动化 |
 | TikTok | ✅ | ✅ | ❌ | ✅ | ✅ | ❌ | 当前主线走 Chrome 版实现 |
+| X / Twitter | ✅ | ✅ | ✅ | ❌ | ✅ | ❌ | 浏览器自动化，仅支持立即发布 |
 | Instagram | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | API-first，Business/Creator only |
 | Facebook Page | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | API-first，Page only |
 
@@ -120,7 +121,7 @@ Web 端相关代码仍然保留，但已经不是当前主线，不保证可直�
 
 ### 方式 1：使用 CLI
 
-当前抖音、快手、小红书、Bilibili、TikTok、Instagram、Facebook、scheduler 已接入 CLI：
+当前抖音、快手、小红书、Bilibili、TikTok、X、Instagram、Facebook、scheduler 已接入 CLI：
 
 ```bash
 sau douyin login --account <account_name>
@@ -145,6 +146,12 @@ sau bilibili upload-video --account <account_name> --file videos/demo.mp4 --titl
 sau tiktok login --account <account_name>
 sau tiktok check --account <account_name>
 sau tiktok upload-video --account <account_name> --file videos/demo.mp4 --title "示例标题" --desc "示例简介"
+
+sau x login --account <account_name>
+sau x check --account <account_name>
+sau x post-text --account <account_name> --text "示例内容"
+sau x post-images --account <account_name> --images videos/1.png videos/2.png --text "图文示例"
+sau x post-video --account <account_name> --file videos/demo.mp4 --text "视频示例"
 
 sau instagram login --account <account_name>
 sau instagram check --account <account_name>
@@ -171,8 +178,9 @@ sau scheduler run-due
 - 后续运行会自动检查上游 release 并更新
 - Bilibili 登录建议由用户自己在本地真实终端里执行；如果终端二维码显示不完整，可以直接打开当前目录下的 `qrcode.png` 扫码
 - TikTok 当前 CLI 只支持视频上传，不支持图文上传
-- Instagram/Facebook 属于 Phase 1：已接入 Meta API 登录、账号校验、CLI 命令入口与 scheduler contract
-- Instagram/Facebook 的本地文件直发链路仍在补齐；当前 `upload-video` / `upload-note` 更适合作为命令契约与调度入口
+- X 当前支持 `login` / `check` / `post-text` / `post-images` / `post-video`，不支持 `--schedule`
+- Instagram/Facebook 当前已经接入真实发布链路；延时发布统一由 `sau scheduler run-due` 执行
+- Instagram 发布本地媒体时，需要在 `conf.py` 中配置 `INSTAGRAM_MEDIA_PUBLIC_URL_MAP`
 - `sau scheduler run-due` 是 cron 友好的到期任务执行入口
 
 ### 方式 2：使用 examples

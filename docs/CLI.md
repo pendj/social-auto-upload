@@ -7,6 +7,7 @@
 - `xiaohongshu`
 - `bilibili`
 - `tiktok`
+- `x`
 - `instagram`
 - `facebook`
 - `scheduler`
@@ -37,6 +38,7 @@ sau kuaishou --help
 sau xiaohongshu --help
 sau bilibili --help
 sau tiktok --help
+sau x --help
 sau instagram --help
 sau facebook --help
 sau scheduler --help
@@ -94,7 +96,25 @@ sau tiktok check --account <account_name>
 sau tiktok upload-video --account <account_name> --file videos/demo.mp4 --title "示例标题" --desc "示例简介" --tags tiktok,测试
 ```
 
-## Instagram CLI 子命令（Phase 1）
+## X CLI 子命令
+
+```bash
+sau x login --account <account_name>
+sau x check --account <account_name>
+sau x post-text --account <account_name> --text "示例内容"
+sau x post-images --account <account_name> --images videos/1.png videos/2.png --text "图文示例"
+sau x post-video --account <account_name> --file videos/demo.mp4 --text "视频示例"
+```
+
+说明：
+
+- X 走浏览器自动化链路，登录后会在 `cookies/x_<account_name>.json` 保存 storage state
+- `post-text` 要求非空文本
+- `post-images` 支持 1 到 4 张图片，允许空文本
+- `post-video` 允许空文本
+- X 当前不支持 `--schedule`
+
+## Instagram CLI 子命令
 
 ```bash
 sau instagram login --account brand
@@ -105,10 +125,11 @@ sau instagram upload-note --account <account_name> --images videos/1.png videos/
 
 说明：
 
-- 当前 Phase 1 已实现 `login` / `check` 与 `upload-*` 命令入口
-- Instagram 本地文件直发链路仍在补齐，立即发布最终仍依赖后续 Meta 媒体 staging/发布实现
+- Instagram 当前已接入真实 `login` / `check` / `upload-*`
+- Instagram 账号需满足 Business/Creator
+- Instagram 发布本地媒体时，需要在 `conf.py` 中配置 `INSTAGRAM_MEDIA_PUBLIC_URL_MAP`
 
-## Facebook CLI 子命令（Phase 1）
+## Facebook CLI 子命令
 
 ```bash
 sau facebook login --account brand --page-id 123456
@@ -119,8 +140,8 @@ sau facebook upload-note --account <account_name> --images videos/1.png videos/2
 
 说明：
 
-- 当前 Phase 1 已实现 `login` / `check` 与 `upload-*` 命令入口
-- Facebook 本地文件直发链路仍在补齐，立即发布最终仍依赖后续 Meta 媒体 staging/发布实现
+- Facebook 当前已接入真实 `login` / `check` / `upload-*`
+- Facebook 目标为 Page
 
 ## Scheduler CLI 子命令
 
@@ -150,7 +171,7 @@ sau scheduler run-due
 
 ## 定时发布
 
-抖音、快手、小红书、Instagram、Facebook 的图文和视频上传，以及 Bilibili、TikTok 的视频上传都支持 `--schedule`。只要传了 `--schedule`，CLI 就会自动切换到对应平台的定时发布策略；不传则默认立即发布。
+抖音、快手、小红书、Instagram、Facebook 的图文和视频上传，以及 Bilibili、TikTok 的视频上传都支持 `--schedule`。只要传了 `--schedule`，CLI 就会自动切换到对应平台的定时发布策略；不传则默认立即发布。X 不支持 `--schedule`，始终立即发布。
 
 ```bash
 sau douyin upload-video --account <account_name> --file videos/demo.mp4 --title "示例标题" --desc "示例简介" --schedule "2026-03-24 21:30"
@@ -171,9 +192,10 @@ sau facebook upload-note --account <account_name> --images videos/1.png videos/2
 
 - `sau scheduler run-due` 用于执行已到期任务，适合 cron 等定时器触发
 - TikTok 当前只支持视频上传，不支持图文上传
+- X 当前支持文本、图文、视频立即发布，不支持定时
 - Instagram 为 Meta API 链路，账号需满足 Business/Creator
 - Facebook 为 Meta API 链路，目标为 Page
-- Instagram/Facebook 当前 `--schedule` 主要用于落库与调度入口，真正发布仍依赖后续 Meta 上传链路
+- Instagram/Facebook 的定时发布由 CLI-managed scheduler 执行，到期后会走真实发布 adapter
 
 ## 运行时参数
 

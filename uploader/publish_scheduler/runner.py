@@ -8,6 +8,8 @@ from pathlib import Path
 from uploader.overseas_common import InstagramNoteUploadRequest, InstagramVideoUploadRequest
 from uploader.publish_scheduler.store import claim_due_jobs, mark_job_failed, mark_job_success
 
+SUPPORTED_SCHEDULED_JOB_MATRIX = "instagram/facebook upload-video/upload-note"
+
 
 @dataclass(slots=True)
 class FacebookVideoUploadRequest:
@@ -35,6 +37,14 @@ def _resolve_now_iso(now: datetime | None) -> str:
     if target.tzinfo is None:
         target = target.replace(tzinfo=timezone.utc)
     return target.astimezone(timezone.utc).isoformat(timespec="seconds")
+
+
+def _unsupported_scheduled_job_error(*, platform: str, action: str) -> RuntimeError:
+    return RuntimeError(
+        "unsupported scheduled job: "
+        f"platform={platform} action={action}; "
+        f"supported jobs are {SUPPORTED_SCHEDULED_JOB_MATRIX}"
+    )
 
 
 async def dispatch_scheduled_job(job: dict) -> None:
@@ -96,7 +106,7 @@ async def dispatch_scheduled_job(job: dict) -> None:
             await upload_facebook_note(request)
             return
 
-    raise RuntimeError(f"unsupported scheduled job: platform={platform} action={action}")
+    raise _unsupported_scheduled_job_error(platform=platform, action=action)
 
 
 async def run_due_jobs(db_path: Path, now: datetime | None = None) -> int:

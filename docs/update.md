@@ -50,6 +50,7 @@ sau kuaishou --help
 sau xiaohongshu --help
 sau bilibili --help
 sau tiktok --help
+sau x --help
 sau instagram --help
 sau facebook --help
 sau scheduler --help
@@ -58,6 +59,7 @@ sau kuaishou check --account your_account
 sau xiaohongshu check --account your_account
 sau bilibili check --account your_account
 sau tiktok check --account your_account
+sau x check --account your_account
 sau instagram check --account your_account
 sau facebook check --account your_account
 sau scheduler run-due
@@ -66,7 +68,7 @@ sau scheduler run-due
 补充：
 
 - `sau scheduler run-due` 当前可用于验证 scheduler 入口是否可调用
-- 对 Instagram / Facebook 来说，它不等价于本地文件直发链路已经完整可用
+- 对 X 来说，更新后建议至少跑一次 `sau x check --account your_account`
 
 如果你在使用 skill，也建议同步看一下：
 
@@ -103,6 +105,7 @@ sau kuaishou --help
 sau xiaohongshu --help
 sau bilibili --help
 sau tiktok --help
+sau x --help
 sau instagram --help
 sau facebook --help
 sau scheduler --help
@@ -116,6 +119,7 @@ sau kuaishou check --account test
 sau xiaohongshu check --account test
 sau bilibili check --account test
 sau tiktok check --account test
+sau x check --account test
 sau instagram check --account test
 sau facebook check --account test
 sau scheduler run-due

@@ -85,16 +85,19 @@ Windows 也可以直接手动复制并重命名。
 - `META_CALLBACK_PORT`
 - `META_CALLBACK_PATH`
 - `META_CALLBACK_URL`
+- `INSTAGRAM_MEDIA_PUBLIC_URL_MAP`
 
 `XHS_SERVER` 目前只和小红书旧流程相关。
 
-Meta（Instagram / Facebook Phase 1）配置说明：
+Meta（Instagram / Facebook）配置说明：
 
 - `META_APP_ID` / `META_APP_SECRET`：Meta App 凭据，可直接写在 `conf.py`，也可用同名环境变量覆盖
 - `META_CALLBACK_HOST` / `META_CALLBACK_PORT` / `META_CALLBACK_PATH`：本地 OAuth 回调监听地址
 - `META_CALLBACK_URL`：完整回调 URL，默认由上面三项拼接
+- `INSTAGRAM_MEDIA_PUBLIC_URL_MAP`：把本地图片/视频路径映射成 Instagram 可访问的公网 URL
 - Instagram 仅支持 Business/Creator 账号链路
 - Facebook 仅支持 Page 目标链路
+- X 走浏览器自动化链路，首次登录前请确认本机 Chromium/Chrome 可正常打开 `https://x.com/`
 
 ### 6. 验证 CLI 是否可用
 
@@ -105,6 +108,7 @@ sau kuaishou --help
 sau xiaohongshu --help
 sau bilibili --help
 sau tiktok --help
+sau x --help
 sau instagram --help
 sau facebook --help
 sau scheduler --help
@@ -158,31 +162,50 @@ sau tiktok check --account <account_name>
 sau tiktok upload-video --account <account_name> --file videos/demo.mp4 --title "示例标题" --desc "示例简介"
 ```
 
-### 12. Instagram 主线示例（Phase 1）
+### 12. X 主线示例
+
+```bash
+sau x login --account <account_name>
+sau x check --account <account_name>
+sau x post-text --account <account_name> --text "示例内容"
+sau x post-images --account <account_name> --images videos/1.png videos/2.png --text "图文示例"
+sau x post-video --account <account_name> --file videos/demo.mp4 --text "视频示例"
+```
+
+补充：
+
+- X 登录默认使用有头浏览器，便于手动完成登录
+- X 当前不支持 `--schedule`
+
+### 13. Instagram 主线示例
 
 ```bash
 sau instagram login --account brand
 sau instagram check --account brand
+sau instagram upload-video --account <account_name> --file videos/demo.mp4 --title "示例标题" --desc "示例简介"
+sau instagram upload-note --account <account_name> --images videos/1.png videos/2.png --title "图文标题" --note "图文正文"
 ```
 
 补充：
 
-- 当前 Phase 1 优先保证 Meta 登录与账号校验
-- `sau instagram upload-video` / `sau instagram upload-note` 命令入口与 scheduler contract 已接入，但本地文件直发链路仍在补齐
+- Instagram 当前已接入真实上传链路
+- 发布本地媒体前，需要配置 `INSTAGRAM_MEDIA_PUBLIC_URL_MAP`
 
-### 13. Facebook 主线示例（Phase 1）
+### 14. Facebook 主线示例
 
 ```bash
 sau facebook login --account brand --page-id 123456
 sau facebook check --account brand
+sau facebook upload-video --account <account_name> --file videos/demo.mp4 --title "示例标题" --desc "示例简介"
+sau facebook upload-note --account <account_name> --images videos/1.png videos/2.png --title "图文标题" --note "图文正文"
 ```
 
 补充：
 
-- 当前 Phase 1 优先保证 Meta 登录与账号校验
-- `sau facebook upload-video` / `sau facebook upload-note` 命令入口与 scheduler contract 已接入，但本地文件直发链路仍在补齐
+- Facebook 当前已接入真实上传链路
+- 定时发布由 `sau scheduler run-due` 负责触发
 
-### 14. Scheduler 主线示例
+### 15. Scheduler 主线示例
 
 ```bash
 sau scheduler run-due
