@@ -31,6 +31,39 @@ class OverseasCliParserTests(unittest.TestCase):
         args = parser.parse_args(["x", "post-text", "--account", "brand", "--text", "hello"])
         self.assertEqual(args.text, "hello")
 
+    def test_x_check_parser(self):
+        parser = sau_cli.build_parser()
+        args = parser.parse_args(["x", "check", "--account", "brand"])
+        self.assertEqual(args.platform, "x")
+        self.assertEqual(args.action, "check")
+        self.assertEqual(args.account, "brand")
+
+    def test_x_post_images_parser(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            image = Path(tmp_dir) / "a.jpg"
+            image.write_bytes(b"img")
+            parser = sau_cli.build_parser()
+            args = parser.parse_args(
+                ["x", "post-images", "--account", "brand", "--images", str(image), "--text", "hello"]
+            )
+
+        self.assertEqual(args.account, "brand")
+        self.assertEqual(args.images, [image])
+        self.assertEqual(args.text, "hello")
+
+    def test_x_post_video_parser(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            video = Path(tmp_dir) / "clip.mp4"
+            video.write_bytes(b"video")
+            parser = sau_cli.build_parser()
+            args = parser.parse_args(
+                ["x", "post-video", "--account", "brand", "--file", str(video), "--text", "hello"]
+            )
+
+        self.assertEqual(args.account, "brand")
+        self.assertEqual(args.file, video)
+        self.assertEqual(args.text, "hello")
+
     def test_x_post_video_rejects_schedule_flag(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             video = Path(tmp_dir) / "clip.mp4"
@@ -163,6 +196,41 @@ class OverseasCliParserTests(unittest.TestCase):
 
 
 class OverseasCliDispatchTests(unittest.TestCase):
+    def test_dispatch_x_login_prints_success_path(self):
+        args = Namespace(platform="x", action="login", account="brand")
+
+        with patch(
+            "sau_cli.login_x_account",
+            new=AsyncMock(return_value={"success": True, "account_file": "/tmp/x_brand.json"}),
+        ) as mock_login:
+            with patch("builtins.print") as mock_print:
+                code = asyncio.run(sau_cli.dispatch(args))
+
+        self.assertEqual(code, 0)
+        mock_login.assert_awaited_once_with("brand")
+        mock_print.assert_called_once_with("X login flow completed: /tmp/x_brand.json")
+
+    def test_dispatch_x_check_prints_valid(self):
+        args = Namespace(platform="x", action="check", account="brand")
+
+        with patch("sau_cli.check_x_account", new=AsyncMock(return_value=True)) as mock_check:
+            with patch("builtins.print") as mock_print:
+                code = asyncio.run(sau_cli.dispatch(args))
+
+        self.assertEqual(code, 0)
+        mock_check.assert_awaited_once_with("brand")
+        mock_print.assert_called_once_with("valid")
+
+    def test_dispatch_x_post_text_builds_request(self):
+        args = Namespace(platform="x", action="post-text", account="brand", text="launch")
+
+        with patch("sau_cli.post_x_text", new=AsyncMock()) as mock_post:
+            asyncio.run(sau_cli.dispatch(args))
+
+        request = mock_post.await_args.args[0]
+        self.assertEqual(request.account_name, "brand")
+        self.assertEqual(request.text, "launch")
+
     def test_dispatch_x_post_images_builds_request(self):
         args = Namespace(
             platform="x",
@@ -177,6 +245,23 @@ class OverseasCliDispatchTests(unittest.TestCase):
         self.assertEqual(request.account_name, "brand")
         self.assertEqual(request.text, "launch")
         self.assertEqual(request.image_files, [Path("a.jpg"), Path("b.jpg")])
+
+    def test_dispatch_x_post_video_builds_request(self):
+        args = Namespace(
+            platform="x",
+            action="post-video",
+            account="brand",
+            file=Path("clip.mp4"),
+            text="launch",
+        )
+
+        with patch("sau_cli.post_x_video", new=AsyncMock()) as mock_post:
+            asyncio.run(sau_cli.dispatch(args))
+
+        request = mock_post.await_args.args[0]
+        self.assertEqual(request.account_name, "brand")
+        self.assertEqual(request.video_file, Path("clip.mp4"))
+        self.assertEqual(request.text, "launch")
 
     def test_dispatch_tiktok_upload_video_builds_request(self):
         args = Namespace(

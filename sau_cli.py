@@ -600,48 +600,33 @@ async def upload_facebook_note(request: FacebookNoteUploadRequest) -> Path:
 
 
 async def login_x_account(account_name: str) -> dict:
-    raise _adapter_not_ready_error(
-        platform="x",
-        action="login",
-        account_name=account_name,
-        message="X adapter is not implemented in this branch state",
-    )
+    from uploader.x_uploader.main import login_x_account as adapter_login_x_account
+
+    return await adapter_login_x_account(account_name)
 
 
 async def check_x_account(account_name: str) -> bool:
-    raise _adapter_not_ready_error(
-        platform="x",
-        action="check",
-        account_name=account_name,
-        message="X adapter is not implemented in this branch state",
-    )
+    from uploader.x_uploader.main import check_x_account as adapter_check_x_account
+
+    return await adapter_check_x_account(account_name)
 
 
 async def post_x_text(request: XTextPostRequest) -> dict:
-    raise _adapter_not_ready_error(
-        platform="x",
-        action="post-text",
-        account_name=request.account_name,
-        message="X adapter is not implemented in this branch state",
-    )
+    from uploader.x_uploader.main import post_x_text as adapter_post_x_text
+
+    return await adapter_post_x_text(request)
 
 
 async def post_x_images(request: XImagePostRequest) -> dict:
-    raise _adapter_not_ready_error(
-        platform="x",
-        action="post-images",
-        account_name=request.account_name,
-        message="X adapter is not implemented in this branch state",
-    )
+    from uploader.x_uploader.main import post_x_images as adapter_post_x_images
+
+    return await adapter_post_x_images(request)
 
 
 async def post_x_video(request: XVideoPostRequest) -> dict:
-    raise _adapter_not_ready_error(
-        platform="x",
-        action="post-video",
-        account_name=request.account_name,
-        message="X adapter is not implemented in this branch state",
-    )
+    from uploader.x_uploader.main import post_x_video as adapter_post_x_video
+
+    return await adapter_post_x_video(request)
 
 
 async def login_douyin_account(account_name: str, headless: bool = True) -> dict:
