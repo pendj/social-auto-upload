@@ -1,23 +1,21 @@
 from __future__ import annotations
 
+import conf as runtime_conf
 from pathlib import Path
 from typing import Iterable
 
-from conf import (
-    META_APP_ID,
-    META_APP_SECRET,
-    META_CALLBACK_HOST,
-    META_CALLBACK_PATH,
-    META_CALLBACK_PORT,
-    META_CALLBACK_URL,
-)
 from uploader.meta_api.auth import (
     INSTAGRAM_LOGIN_SCOPES,
     announce_login_url_and_try_open,
     build_login_url,
     wait_for_auth_code,
 )
-from uploader.meta_api.client import exchange_code_for_token, fetch_instagram_profile
+from uploader.meta_api.client import (
+    create_instagram_media_container,
+    exchange_code_for_token,
+    fetch_instagram_profile,
+    publish_instagram_media,
+)
 from uploader.meta_api.runtime import (
     build_instagram_account_state,
     load_account_state,
@@ -29,6 +27,25 @@ from uploader.overseas_common import (
     InstagramNoteUploadRequest,
     InstagramVideoUploadRequest,
     resolve_account_file,
+)
+
+META_APP_ID = str(getattr(runtime_conf, "META_APP_ID", ""))
+META_APP_SECRET = str(getattr(runtime_conf, "META_APP_SECRET", ""))
+META_CALLBACK_HOST = str(getattr(runtime_conf, "META_CALLBACK_HOST", "127.0.0.1"))
+META_CALLBACK_PORT = int(getattr(runtime_conf, "META_CALLBACK_PORT", 18080))
+META_CALLBACK_PATH = str(getattr(runtime_conf, "META_CALLBACK_PATH", "/meta/callback"))
+META_CALLBACK_URL = str(
+    getattr(
+        runtime_conf,
+        "META_CALLBACK_URL",
+        f"http://{META_CALLBACK_HOST}:{META_CALLBACK_PORT}{META_CALLBACK_PATH}",
+    )
+)
+_raw_instagram_media_public_url_map = getattr(runtime_conf, "INSTAGRAM_MEDIA_PUBLIC_URL_MAP", {})
+INSTAGRAM_MEDIA_PUBLIC_URL_MAP = (
+    dict(_raw_instagram_media_public_url_map)
+    if isinstance(_raw_instagram_media_public_url_map, dict)
+    else {}
 )
 
 
@@ -69,7 +86,7 @@ def _raise_capability_error(*, action: str, account_name: str, message: str) -> 
         action=action,
         account_name=account_name,
         retryable=False,
-        next_action="wait for media staging implementation",
+        next_action="set INSTAGRAM_MEDIA_PUBLIC_URL_MAP in conf.py and rerun the command",
         message=message,
     )
 
@@ -81,7 +98,7 @@ def _raise_schedule_error(*, action: str, account_name: str, message: str) -> No
         action=action,
         account_name=account_name,
         retryable=False,
-        next_action="rerun after scheduler support lands",
+        next_action="rerun without --schedule; the CLI scheduler manages delayed Instagram posts",
         message=message,
     )
 
@@ -259,52 +276,110 @@ def _ensure_media_exists(account_name: str, action: str, media_files: list[Path]
             )
 
 
-def build_instagram_note_request(request: InstagramNoteUploadRequest, image_urls: list[str]) -> dict:
-    if not image_urls:
-        raise ValueError("Instagram note request requires at least one image URL")
-
-    caption = build_instagram_caption(request.title, request.note, request.tags)
-    if len(image_urls) > 1:
-        validate_carousel_items([Path(url) for url in image_urls])  # len check only
-        return {
-            "media_type": "CAROUSEL",
-            "children": image_urls,
-            "caption": caption,
-        }
-    return {"image_url": image_urls[0], "caption": caption}
-
-
-async def upload_instagram_video(request: InstagramVideoUploadRequest) -> Path:
-    if request.publish_date:
+def _ensure_immediate_publish_only(action: str, account_name: str, publish_date: object) -> None:
+    if publish_date != 0:
         _raise_schedule_error(
-            action="upload-video",
-            account_name=request.account_name,
-            message="Instagram scheduling is not available yet.",
+            action=action,
+            account_name=account_name,
+            message="Instagram adapter only supports immediate publish_date=0.",
         )
 
+
+def _resolve_instagram_public_media_url(*, action: str, account_name: str, media_file: Path) -> str:
+    media_map = INSTAGRAM_MEDIA_PUBLIC_URL_MAP
+    resolved_file = media_file.resolve()
+
+    if not isinstance(media_map, dict) or not media_map:
+        _raise_capability_error(
+            action=action,
+            account_name=account_name,
+            message=(
+                "Instagram publish requires INSTAGRAM_MEDIA_PUBLIC_URL_MAP to map local files "
+                "to public URLs."
+            ),
+        )
+
+    for candidate in (str(resolved_file), str(media_file)):
+        media_url = str(media_map.get(candidate) or "").strip()
+        if media_url:
+            return media_url
+
+    _raise_capability_error(
+        action=action,
+        account_name=account_name,
+        message=(
+            "Instagram publish requires an INSTAGRAM_MEDIA_PUBLIC_URL_MAP entry for "
+            f"{resolved_file}."
+        ),
+    )
+
+
+def build_instagram_note_request(request: InstagramNoteUploadRequest, image_urls: list[str]) -> dict:
+    if len(image_urls) != 1:
+        raise ValueError("Instagram single-image request requires exactly one image URL")
+
+    return {
+        "image_url": image_urls[0],
+        "caption": build_instagram_caption(request.title, request.note, request.tags),
+    }
+
+
+def build_instagram_carousel_request(
+    request: InstagramNoteUploadRequest,
+    child_container_ids: list[str],
+) -> dict:
+    validate_carousel_items([Path(container_id) for container_id in child_container_ids])
+    return {
+        "media_type": "CAROUSEL",
+        "children": child_container_ids,
+        "caption": build_instagram_caption(request.title, request.note, request.tags),
+    }
+
+
+def build_instagram_video_request(request: InstagramVideoUploadRequest, video_url: str) -> dict:
+    if not video_url:
+        raise ValueError("Instagram video request requires a video URL")
+
+    return {
+        "media_type": "REELS",
+        "video_url": video_url,
+        "caption": build_instagram_caption(request.title, request.description, request.tags),
+    }
+
+
+async def upload_instagram_video(request: InstagramVideoUploadRequest) -> dict:
+    _ensure_immediate_publish_only("upload-video", request.account_name, request.publish_date)
+
     try:
-        _load_instagram_account_state(request.account_name)
+        account_state = _load_instagram_account_state(request.account_name)
     except Exception as exc:
         _normalize_upload_prereq_error("upload-video", request.account_name, exc)
 
     _ensure_media_exists(request.account_name, "upload-video", [request.video_file])
-    _raise_capability_error(
+    video_url = _resolve_instagram_public_media_url(
         action="upload-video",
         account_name=request.account_name,
-        message="Instagram video upload from local files is not implemented.",
+        media_file=request.video_file,
+    )
+    instagram_user_id = str(account_state.get("instagram_user_id") or "")
+    access_token = str(account_state.get("access_token") or "")
+    container = create_instagram_media_container(
+        instagram_user_id=instagram_user_id,
+        access_token=access_token,
+        payload=build_instagram_video_request(request, video_url),
+    )
+    return publish_instagram_media(
+        instagram_user_id=instagram_user_id,
+        access_token=access_token,
+        creation_id=str(container["id"]),
     )
 
 
-async def upload_instagram_note(request: InstagramNoteUploadRequest) -> Path:
-    if request.publish_date:
-        _raise_schedule_error(
-            action="upload-note",
-            account_name=request.account_name,
-            message="Instagram scheduling is not available yet.",
-        )
+async def upload_instagram_note(request: InstagramNoteUploadRequest) -> dict:
+    _ensure_immediate_publish_only("upload-note", request.account_name, request.publish_date)
 
     try:
-        _load_instagram_account_state(request.account_name)
+        account_state = _load_instagram_account_state(request.account_name)
     except Exception as exc:
         _normalize_upload_prereq_error("upload-note", request.account_name, exc)
 
@@ -317,8 +392,49 @@ async def upload_instagram_note(request: InstagramNoteUploadRequest) -> Path:
     if len(request.image_files) > 1:
         validate_carousel_items(request.image_files)
     _ensure_media_exists(request.account_name, "upload-note", request.image_files)
-    _raise_capability_error(
-        action="upload-note",
-        account_name=request.account_name,
-        message="Instagram photo upload from local files is not implemented.",
+
+    instagram_user_id = str(account_state.get("instagram_user_id") or "")
+    access_token = str(account_state.get("access_token") or "")
+    image_urls = [
+        _resolve_instagram_public_media_url(
+            action="upload-note",
+            account_name=request.account_name,
+            media_file=image_file,
+        )
+        for image_file in request.image_files
+    ]
+
+    if len(image_urls) == 1:
+        container = create_instagram_media_container(
+            instagram_user_id=instagram_user_id,
+            access_token=access_token,
+            payload=build_instagram_note_request(request, image_urls),
+        )
+        return publish_instagram_media(
+            instagram_user_id=instagram_user_id,
+            access_token=access_token,
+            creation_id=str(container["id"]),
+        )
+
+    child_container_ids: list[str] = []
+    for image_url in image_urls:
+        child = create_instagram_media_container(
+            instagram_user_id=instagram_user_id,
+            access_token=access_token,
+            payload={
+                "image_url": image_url,
+                "is_carousel_item": True,
+            },
+        )
+        child_container_ids.append(str(child["id"]))
+
+    carousel_container = create_instagram_media_container(
+        instagram_user_id=instagram_user_id,
+        access_token=access_token,
+        payload=build_instagram_carousel_request(request, child_container_ids),
+    )
+    return publish_instagram_media(
+        instagram_user_id=instagram_user_id,
+        access_token=access_token,
+        creation_id=str(carousel_container["id"]),
     )

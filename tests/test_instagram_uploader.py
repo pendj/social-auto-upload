@@ -52,7 +52,7 @@ class InstagramPayloadTests(unittest.TestCase):
             },
         )
 
-    def test_build_instagram_note_request_uses_carousel_for_multiple_images(self):
+    def test_build_instagram_carousel_request_uses_child_container_ids(self):
         request = InstagramNoteUploadRequest(
             account_name="brand",
             image_files=[],
@@ -61,13 +61,36 @@ class InstagramPayloadTests(unittest.TestCase):
             tags=[],
             publish_date=0,
         )
-        payload = ig_main.build_instagram_note_request(
+        payload = ig_main.build_instagram_carousel_request(
             request,
-            image_urls=["https://cdn/a.jpg", "https://cdn/b.jpg"],
+            child_container_ids=["child-1", "child-2"],
         )
 
         self.assertEqual(payload["media_type"], "CAROUSEL")
-        self.assertEqual(payload["children"], ["https://cdn/a.jpg", "https://cdn/b.jpg"])
+        self.assertEqual(payload["children"], ["child-1", "child-2"])
+
+    def test_build_instagram_video_request_uses_video_url(self):
+        request = InstagramVideoUploadRequest(
+            account_name="brand",
+            video_file=Path("/tmp/demo.mp4"),
+            title="Launch",
+            description="Body",
+            tags=["tag1"],
+            publish_date=0,
+        )
+        payload = ig_main.build_instagram_video_request(
+            request,
+            video_url="https://cdn/demo.mp4",
+        )
+
+        self.assertEqual(
+            payload,
+            {
+                "media_type": "REELS",
+                "video_url": "https://cdn/demo.mp4",
+                "caption": "Launch\n\nBody\n\n#tag1",
+            },
+        )
 
 
 class InstagramAuthFlowTests(unittest.TestCase):
@@ -144,7 +167,7 @@ class InstagramAuthFlowTests(unittest.TestCase):
 
 
 class InstagramUploadGuardTests(unittest.TestCase):
-    def test_upload_video_checks_account_state_before_reporting_staging_gap(self):
+    def test_upload_video_checks_account_state_before_reporting_publish_error(self):
         request = InstagramVideoUploadRequest(
             account_name="brand",
             video_file=Path("/tmp/video.mp4"),
@@ -164,6 +187,136 @@ class InstagramUploadGuardTests(unittest.TestCase):
         self.assertEqual(getattr(ctx.exception, "category", None), "capability_error")
         self.assertEqual(getattr(ctx.exception, "action", None), "upload-video")
 
+    @patch("uploader.instagram_uploader.main.publish_instagram_media")
+    @patch("uploader.instagram_uploader.main.create_instagram_media_container")
+    @patch("uploader.instagram_uploader.main._load_instagram_account_state")
+    def test_upload_note_publishes_single_image_immediately(
+        self,
+        mock_state,
+        mock_create,
+        mock_publish,
+    ):
+        mock_state.return_value = {"access_token": "tok", "instagram_user_id": "1784"}
+        mock_create.return_value = {"id": "container-1"}
+        mock_publish.return_value = {"id": "publish-1"}
+
+        with TemporaryDirectory() as tmp_dir:
+            image = Path(tmp_dir) / "a.jpg"
+            image.write_bytes(b"img")
+            request = InstagramNoteUploadRequest(
+                account_name="brand",
+                image_files=[image],
+                title="Launch",
+                note="Body",
+                tags=["tag1"],
+                publish_date=0,
+            )
+
+            with patch.object(
+                ig_main,
+                "INSTAGRAM_MEDIA_PUBLIC_URL_MAP",
+                {str(image.resolve()): "https://cdn.example.com/a.jpg"},
+            ):
+                result = asyncio.run(ig_main.upload_instagram_note(request))
+
+        self.assertEqual(result["id"], "publish-1")
+        mock_create.assert_called_once_with(
+            instagram_user_id="1784",
+            access_token="tok",
+            payload={
+                "image_url": "https://cdn.example.com/a.jpg",
+                "caption": "Launch\n\nBody\n\n#tag1",
+            },
+        )
+        mock_publish.assert_called_once_with(
+            instagram_user_id="1784",
+            access_token="tok",
+            creation_id="container-1",
+        )
+
+    @patch("uploader.instagram_uploader.main.publish_instagram_media")
+    @patch("uploader.instagram_uploader.main.create_instagram_media_container")
+    @patch("uploader.instagram_uploader.main._load_instagram_account_state")
+    def test_upload_note_publishes_carousel_immediately(
+        self,
+        mock_state,
+        mock_create,
+        mock_publish,
+    ):
+        mock_state.return_value = {"access_token": "tok", "instagram_user_id": "1784"}
+        mock_create.side_effect = [
+            {"id": "child-1"},
+            {"id": "child-2"},
+            {"id": "carousel-1"},
+        ]
+        mock_publish.return_value = {"id": "publish-1"}
+
+        with TemporaryDirectory() as tmp_dir:
+            first_image = Path(tmp_dir) / "a.jpg"
+            second_image = Path(tmp_dir) / "b.jpg"
+            first_image.write_bytes(b"img-a")
+            second_image.write_bytes(b"img-b")
+            request = InstagramNoteUploadRequest(
+                account_name="brand",
+                image_files=[first_image, second_image],
+                title="Launch",
+                note="Body",
+                tags=["tag1"],
+                publish_date=0,
+            )
+
+            with patch.object(
+                ig_main,
+                "INSTAGRAM_MEDIA_PUBLIC_URL_MAP",
+                {
+                    str(first_image.resolve()): "https://cdn.example.com/a.jpg",
+                    str(second_image.resolve()): "https://cdn.example.com/b.jpg",
+                },
+            ):
+                result = asyncio.run(ig_main.upload_instagram_note(request))
+
+        self.assertEqual(result["id"], "publish-1")
+        self.assertEqual(mock_create.call_count, 3)
+        self.assertEqual(
+            mock_create.call_args_list[0].kwargs,
+            {
+                "instagram_user_id": "1784",
+                "access_token": "tok",
+                "payload": {
+                    "image_url": "https://cdn.example.com/a.jpg",
+                    "is_carousel_item": True,
+                },
+            },
+        )
+        self.assertEqual(
+            mock_create.call_args_list[1].kwargs,
+            {
+                "instagram_user_id": "1784",
+                "access_token": "tok",
+                "payload": {
+                    "image_url": "https://cdn.example.com/b.jpg",
+                    "is_carousel_item": True,
+                },
+            },
+        )
+        self.assertEqual(
+            mock_create.call_args_list[2].kwargs,
+            {
+                "instagram_user_id": "1784",
+                "access_token": "tok",
+                "payload": {
+                    "media_type": "CAROUSEL",
+                    "children": ["child-1", "child-2"],
+                    "caption": "Launch\n\nBody\n\n#tag1",
+                },
+            },
+        )
+        mock_publish.assert_called_once_with(
+            instagram_user_id="1784",
+            access_token="tok",
+            creation_id="carousel-1",
+        )
+
     def test_upload_note_raises_schedule_error_for_future_publish(self):
         future_time = datetime.now() + timedelta(days=1)
         request = InstagramNoteUploadRequest(
@@ -181,7 +334,19 @@ class InstagramUploadGuardTests(unittest.TestCase):
         self.assertEqual(getattr(ctx.exception, "category", None), "schedule_error")
         self.assertFalse(getattr(ctx.exception, "retryable", True))
 
-    def test_upload_video_raises_capability_error_without_staging_after_account_check(self):
+    @patch("uploader.instagram_uploader.main.publish_instagram_media")
+    @patch("uploader.instagram_uploader.main.create_instagram_media_container")
+    @patch("uploader.instagram_uploader.main._load_instagram_account_state")
+    def test_upload_video_publishes_immediately(
+        self,
+        mock_state,
+        mock_create,
+        mock_publish,
+    ):
+        mock_state.return_value = {"access_token": "tok", "instagram_user_id": "1784"}
+        mock_create.return_value = {"id": "container-1"}
+        mock_publish.return_value = {"id": "publish-1"}
+
         with TemporaryDirectory() as tmp_dir:
             video_file = Path(tmp_dir) / "video.mp4"
             video_file.write_bytes(b"video")
@@ -194,12 +359,49 @@ class InstagramUploadGuardTests(unittest.TestCase):
                 publish_date=0,
             )
 
-            with patch(
-                "uploader.instagram_uploader.main._load_instagram_account_state",
-                return_value={"access_token": "tok", "instagram_user_id": "1784"},
+            with patch.object(
+                ig_main,
+                "INSTAGRAM_MEDIA_PUBLIC_URL_MAP",
+                {str(video_file.resolve()): "https://cdn.example.com/a.mp4"},
             ):
+                result = asyncio.run(ig_main.upload_instagram_video(request))
+
+        self.assertEqual(result["id"], "publish-1")
+        mock_create.assert_called_once_with(
+            instagram_user_id="1784",
+            access_token="tok",
+            payload={
+                "media_type": "REELS",
+                "video_url": "https://cdn.example.com/a.mp4",
+                "caption": "Launch",
+            },
+        )
+        mock_publish.assert_called_once_with(
+            instagram_user_id="1784",
+            access_token="tok",
+            creation_id="container-1",
+        )
+
+    @patch("uploader.instagram_uploader.main._load_instagram_account_state")
+    def test_upload_note_raises_capability_error_when_public_media_config_missing(self, mock_state):
+        mock_state.return_value = {"access_token": "tok", "instagram_user_id": "1784"}
+
+        with TemporaryDirectory() as tmp_dir:
+            image_file = Path(tmp_dir) / "image.jpg"
+            image_file.write_bytes(b"image")
+            request = InstagramNoteUploadRequest(
+                account_name="brand",
+                image_files=[image_file],
+                title="Launch",
+                note="Body",
+                tags=["tag1"],
+                publish_date=0,
+            )
+
+            with patch.object(ig_main, "INSTAGRAM_MEDIA_PUBLIC_URL_MAP", {}):
                 with self.assertRaises(CliOperationError) as ctx:
-                    asyncio.run(ig_main.upload_instagram_video(request))
+                    asyncio.run(ig_main.upload_instagram_note(request))
 
         self.assertEqual(getattr(ctx.exception, "category", None), "capability_error")
-        self.assertFalse(getattr(ctx.exception, "retryable", True))
+        self.assertEqual(getattr(ctx.exception, "action", None), "upload-note")
+        self.assertIn("INSTAGRAM_MEDIA_PUBLIC_URL_MAP", getattr(ctx.exception, "message", ""))

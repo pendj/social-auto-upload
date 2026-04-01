@@ -13,6 +13,7 @@ META_CALLBACK_HOST = "127.0.0.1"
 META_CALLBACK_PORT = 18080
 META_CALLBACK_PATH = "/meta/callback"
 META_CALLBACK_URL = f"http://{META_CALLBACK_HOST}:{META_CALLBACK_PORT}{META_CALLBACK_PATH}"
+INSTAGRAM_MEDIA_PUBLIC_URL_MAP = {}  # e.g. {"/abs/path/image.jpg": "https://cdn.example.com/image.jpg"}
 
 META_APP_ID = os.environ.get("META_APP_ID", META_APP_ID)
 META_APP_SECRET = os.environ.get("META_APP_SECRET", META_APP_SECRET)
